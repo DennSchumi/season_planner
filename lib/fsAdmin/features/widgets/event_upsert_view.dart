@@ -1252,7 +1252,18 @@ class _EventUpsertViewState extends State<EventUpsertView> {
     DateTime dateOnly(DateTime d) => DateTime(d.year, d.month, d.day);
     final evStartDay = dateOnly(_start);
     final evEndDay = dateOnly(_end);
-    final evDayCount = (evEndDay.difference(evStartDay).inDays + 1).clamp(1, 366);
+    final evDayCount =
+        (DateTime.utc(evEndDay.year, evEndDay.month, evEndDay.day)
+                    .difference(
+                      DateTime.utc(
+                        evStartDay.year,
+                        evStartDay.month,
+                        evStartDay.day,
+                      ),
+                    )
+                    .inDays +
+                1)
+            .clamp(1, 366);
     final evDays = List<DateTime>.generate(
       evDayCount,
       (i) => DateTime(evStartDay.year, evStartDay.month, evStartDay.day + i),
@@ -3016,17 +3027,30 @@ class _DateTimePickerSheetState extends State<_DateTimePickerSheet> {
 
   List<DateTime> _monthGridDays(DateTime monthFirst) {
     final startOffset = monthFirst.weekday - 1;
-    final gridStart = monthFirst.subtract(Duration(days: startOffset));
-    final nextMonth = DateTime(monthFirst.year, monthFirst.month + 1, 1);
-    final lastOfMonth = nextMonth.subtract(const Duration(days: 1));
+    final gridStart = DateTime(
+      monthFirst.year,
+      monthFirst.month,
+      1 - startOffset,
+    );
+    final lastOfMonth = DateTime(monthFirst.year, monthFirst.month + 1, 0);
     final endOffset = 7 - lastOfMonth.weekday;
-    final gridEnd = lastOfMonth.add(Duration(days: endOffset));
+    final gridEnd = DateTime(
+      lastOfMonth.year,
+      lastOfMonth.month,
+      lastOfMonth.day + endOffset,
+    );
 
     final days = <DateTime>[];
-    for (var d = gridStart;
-        !d.isAfter(gridEnd);
-        d = d.add(const Duration(days: 1))) {
+    for (
+      var d = gridStart;
+      !d.isAfter(gridEnd);
+      d = DateTime(d.year, d.month, d.day + 1)
+    ) {
       days.add(d);
+    }
+    while (days.length % 7 != 0) {
+      final last = days.last;
+      days.add(DateTime(last.year, last.month, last.day + 1));
     }
     return days;
   }

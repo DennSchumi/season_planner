@@ -42,17 +42,20 @@ class HolidayCalendarService {
 
   static int _dayKey(DateTime d) => d.month * 100 + d.day;
 
+  static DateTime _addDays(DateTime d, int days) =>
+      DateTime(d.year, d.month, d.day + days);
+
   /// Gesetzliche Feiertage Österreich.
   static Map<int, String> publicHolidaysAT(int year) {
     final easter = easterSunday(year);
     final map = <int, String>{
       _dayKey(DateTime(year, 1, 1)): 'Neujahr',
       _dayKey(DateTime(year, 1, 6)): 'Hl. Drei Könige',
-      _dayKey(easter.add(const Duration(days: 1))): 'Ostermontag',
+      _dayKey(_addDays(easter, 1)): 'Ostermontag',
       _dayKey(DateTime(year, 5, 1)): 'Staatsfeiertag',
-      _dayKey(easter.add(const Duration(days: 39))): 'Christi Himmelfahrt',
-      _dayKey(easter.add(const Duration(days: 50))): 'Pfingstmontag',
-      _dayKey(easter.add(const Duration(days: 60))): 'Fronleichnam',
+      _dayKey(_addDays(easter, 39)): 'Christi Himmelfahrt',
+      _dayKey(_addDays(easter, 50)): 'Pfingstmontag',
+      _dayKey(_addDays(easter, 60)): 'Fronleichnam',
       _dayKey(DateTime(year, 8, 15)): 'Mariä Himmelfahrt',
       _dayKey(DateTime(year, 10, 26)): 'Nationalfeiertag',
       _dayKey(DateTime(year, 11, 1)): 'Allerheiligen',
@@ -69,12 +72,12 @@ class HolidayCalendarService {
     final map = <int, String>{
       _dayKey(DateTime(year, 1, 1)): 'Neujahr',
       _dayKey(DateTime(year, 1, 6)): 'Hl. Drei Könige',
-      _dayKey(easter.subtract(const Duration(days: 2))): 'Karfreitag',
-      _dayKey(easter.add(const Duration(days: 1))): 'Ostermontag',
+      _dayKey(_addDays(easter, -2)): 'Karfreitag',
+      _dayKey(_addDays(easter, 1)): 'Ostermontag',
       _dayKey(DateTime(year, 5, 1)): 'Tag der Arbeit',
-      _dayKey(easter.add(const Duration(days: 39))): 'Christi Himmelfahrt',
-      _dayKey(easter.add(const Duration(days: 50))): 'Pfingstmontag',
-      _dayKey(easter.add(const Duration(days: 60))): 'Fronleichnam',
+      _dayKey(_addDays(easter, 39)): 'Christi Himmelfahrt',
+      _dayKey(_addDays(easter, 50)): 'Pfingstmontag',
+      _dayKey(_addDays(easter, 60)): 'Fronleichnam',
       _dayKey(DateTime(year, 8, 15)): 'Mariä Himmelfahrt',
       _dayKey(DateTime(year, 10, 3)): 'Tag d. Dt. Einheit',
       _dayKey(DateTime(year, 11, 1)): 'Allerheiligen',
@@ -105,7 +108,7 @@ class HolidayCalendarService {
         if (cur.year == year) {
           map[_dayKey(cur)] = label;
         }
-        cur = cur.add(const Duration(days: 1));
+        cur = _addDays(cur, 1);
       }
     }
 
@@ -116,34 +119,34 @@ class HolidayCalendarService {
     // Semesterferien Tirol: 2. Montag im Februar (6 Tage Mo–Sa + So)
     var feb1 = DateTime(year, 2, 1);
     final daysToFirstMon = (DateTime.monday - feb1.weekday) % 7;
-    final firstMonFeb = feb1.add(Duration(days: daysToFirstMon));
-    final secondMonFeb = firstMonFeb.add(const Duration(days: 7));
+    final firstMonFeb = _addDays(feb1, daysToFirstMon);
+    final secondMonFeb = _addDays(firstMonFeb, 7);
     addRange(
       secondMonFeb,
-      secondMonFeb.add(const Duration(days: 6)),
+      _addDays(secondMonFeb, 6),
       'Semesterferien AT',
     );
 
     // Osterferien: Samstag vor Palmsonntag (Ostern - 8 Tage) bis Ostermontag (+1)
     addRange(
-      easter.subtract(const Duration(days: 8)),
-      easter.add(const Duration(days: 1)),
+      _addDays(easter, -8),
+      _addDays(easter, 1),
       'Osterferien AT',
     );
 
     // Pfingstferien: Pfingstsamstag (Ostern + 48) bis Pfingstmontag (Ostern + 50)
     addRange(
-      easter.add(const Duration(days: 48)),
-      easter.add(const Duration(days: 50)),
+      _addDays(easter, 48),
+      _addDays(easter, 50),
       'Pfingstferien AT',
     );
 
     // Sommerferien Tirol/West: erster Samstag zwischen 8. und 14. Juli (9 Wochen)
     var summerStart = DateTime(year, 7, 8);
     while (summerStart.weekday != DateTime.saturday) {
-      summerStart = summerStart.add(const Duration(days: 1));
+      summerStart = _addDays(summerStart, 1);
     }
-    final summerEnd = summerStart.add(const Duration(days: 64)); // 9 Wochen + So
+    final summerEnd = _addDays(summerStart, 64); // 9 Wochen + So
     addRange(summerStart, summerEnd, 'Sommerferien AT');
 
     // Herbstferien (österreichweit einheitlich 27.10.–31.10.)

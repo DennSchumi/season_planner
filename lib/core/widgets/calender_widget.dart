@@ -119,21 +119,30 @@ class _EventsCalendarState extends State<EventsCalendar> {
 
   DateTime _dateOnly(DateTime d) => DateTime(d.year, d.month, d.day);
 
-  DateTime _startOfWeek(DateTime d) {
-    final weekday = d.weekday;
-    return _dateOnly(d).subtract(Duration(days: weekday - 1));
-  }
+  int _calendarDayDiff(DateTime a, DateTime b) =>
+      DateTime.utc(a.year, a.month, a.day)
+          .difference(DateTime.utc(b.year, b.month, b.day))
+          .inDays;
 
-  DateTime _endOfWeek(DateTime d) =>
-      _startOfWeek(d).add(const Duration(days: 6));
+  DateTime _startOfWeek(DateTime d) =>
+      DateTime(d.year, d.month, d.day - (d.weekday - 1));
+
+  DateTime _endOfWeek(DateTime d) {
+    final start = _startOfWeek(d);
+    return DateTime(start.year, start.month, start.day + 6);
+  }
 
   List<DateTime> _daysForMonthGrid(DateTime monthFirstDay) {
     final start = _startOfWeek(monthFirstDay);
-    final nextMonth = DateTime(monthFirstDay.year, monthFirstDay.month + 1, 1);
-    final end = _endOfWeek(nextMonth.subtract(const Duration(days: 1)));
+    final lastOfMonth = DateTime(monthFirstDay.year, monthFirstDay.month + 1, 0);
+    final end = _endOfWeek(lastOfMonth);
 
     final days = <DateTime>[];
-    for (var d = start; !d.isAfter(end); d = d.add(const Duration(days: 1))) {
+    for (
+      var d = start;
+      !d.isAfter(end);
+      d = DateTime(d.year, d.month, d.day + 1)
+    ) {
       days.add(d);
     }
     return days;
@@ -277,8 +286,8 @@ class _EventsCalendarState extends State<EventsCalendar> {
               final continuesLeft = a.isBefore(weekStart);
               final continuesRight = b.isAfter(weekEnd);
 
-              final startIdx = _clamp(a.difference(weekStart).inDays, 0, 6);
-              final endIdx = _clamp(b.difference(weekStart).inDays, 0, 6);
+              final startIdx = _clamp(_calendarDayDiff(a, weekStart), 0, 6);
+              final endIdx = _clamp(_calendarDayDiff(b, weekStart), 0, 6);
 
               return _WeekAvailability(
                 s,
@@ -360,8 +369,8 @@ class _EventsCalendarState extends State<EventsCalendar> {
               final continuesLeft = s.isBefore(weekStart);
               final continuesRight = t.isAfter(weekEnd);
 
-              final startIdx = _clamp(s.difference(weekStart).inDays, 0, 6);
-              final endIdx = _clamp(t.difference(weekStart).inDays, 0, 6);
+              final startIdx = _clamp(_calendarDayDiff(s, weekStart), 0, 6);
+              final endIdx = _clamp(_calendarDayDiff(t, weekStart), 0, 6);
 
               return _WeekEvent(
                 e,
@@ -1639,7 +1648,8 @@ class _EventsCalendarState extends State<EventsCalendar> {
 
     final days = List<DateTime>.from(_daysForMonthGrid(_visibleMonth));
     while (days.length % 7 != 0) {
-      days.add(days.last.add(const Duration(days: 1)));
+      final last = days.last;
+      days.add(DateTime(last.year, last.month, last.day + 1));
     }
 
     final weeks = <List<DateTime>>[];
