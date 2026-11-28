@@ -180,8 +180,12 @@ class _EventUpsertViewState extends State<EventUpsertView> {
     }
   }
 
-  String _teamSignature(List<TeamMember> list) =>
-      list.map((t) => '${t.userId}|${t.role}|${t.status}').join(';');
+  String _teamSignature(List<TeamMember> list) => list
+      .map(
+        (t) =>
+            '${t.userId}|${t.role}|${t.status}|${t.assignmentStart?.toIso8601String() ?? ""}|${t.assignmentEnd?.toIso8601String() ?? ""}',
+      )
+      .join(';');
 
   bool get _isDirty =>
       _nameCtrl.text != _origName ||
@@ -1245,17 +1249,76 @@ class _EventUpsertViewState extends State<EventUpsertView> {
     final pendingFs =
         currentStatus == EventUserStatusEnum.pending_flight_school;
 
+    DateTime dateOnly(DateTime d) => DateTime(d.year, d.month, d.day);
+    final evStartDay = dateOnly(_start);
+    final evEndDay = dateOnly(_end);
+    final evDayCount = (evEndDay.difference(evStartDay).inDays + 1).clamp(1, 366);
+    final evDays = List<DateTime>.generate(
+      evDayCount,
+      (i) => DateTime(evStartDay.year, evStartDay.month, evStartDay.day + i),
+    );
+    final isMultiDay = evDays.length > 1;
+    DateTime clampToEv(DateTime d) {
+      final x = dateOnly(d);
+      if (x.isBefore(evStartDay)) return evStartDay;
+      if (x.isAfter(evEndDay)) return evEndDay;
+      return x;
+    }
+
+    const wdShort = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
+    String fmtShortDay(DateTime d) =>
+        '${wdShort[d.weekday - 1]} ${d.day.toString().padLeft(2, '0')}.${d.month.toString().padLeft(2, '0')}.';
+
+    ({DateTime? start, DateTime? end}) subRangeTs(
+      DateTime sDay,
+      DateTime eDay,
+    ) {
+      if (sDay == evStartDay && eDay == evEndDay) {
+        return (start: null, end: null);
+      }
+      final s = sDay == evStartDay
+          ? _start
+          : DateTime(sDay.year, sDay.month, sDay.day, _start.hour, _start.minute);
+      var e = eDay == evEndDay
+          ? _end
+          : DateTime(eDay.year, eDay.month, eDay.day, _end.hour, _end.minute);
+      if (!e.isAfter(s)) {
+        e = DateTime(eDay.year, eDay.month, eDay.day, 23, 59);
+      }
+      return (start: s, end: e);
+    }
+
+    final origSlotStartDay = clampToEv(tm.effectiveStart(_start));
+    final origSlotEndDay = clampToEv(tm.effectiveEnd(_end));
+    DateTime selStartDay = origSlotStartDay;
+    DateTime selEndDay =
+        origSlotEndDay.isBefore(origSlotStartDay) ? origSlotStartDay : origSlotEndDay;
+    bool editingPeriod = false;
+    bool keepRemainder = true;
+
     final res = await showDialog<String?>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) {
+          final curTs = subRangeTs(selStartDay, selEndDay);
+          final curEffStart = curTs.start ?? _start;
+          final curEffEnd = curTs.end ?? _end;
+          final isFullEventRange =
+              selStartDay == evStartDay && selEndDay == evEndDay;
+          final isSubSplitOfSlot =
+              selStartDay.isAfter(origSlotStartDay) ||
+              selEndDay.isBefore(origSlotEndDay);
+
           final availableMembers = _sortMembersForAssignment(
             members.where((m) {
-              final alreadyInOtherSlot = _team.asMap().entries.any(
-                    (e) => e.key != index && e.value.userId == m.id,
-                  );
+              final alreadyInOverlappingSlot = _team.asMap().entries.any((e) {
+                if (e.key == index || e.value.userId != m.id) return false;
+                final oStart = e.value.effectiveStart(_start);
+                final oEnd = e.value.effectiveEnd(_end);
+                return curEffStart.isBefore(oEnd) && oStart.isBefore(curEffEnd);
+              });
               if (userReqChange && m.id == tm.userId) return false;
-              return !alreadyInOtherSlot;
+              return !alreadyInOverlappingSlot;
             }),
             fs,
           );
@@ -1542,6 +1605,184 @@ class _EventUpsertViewState extends State<EventUpsertView> {
                         ),
                       ),
                     ),
+                    if (isMultiDay) ...[
+                      const SizedBox(height: 10),
+                      Container(
+                        padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+                        decoration: BoxDecoration(
+                          color: Theme.of(ctx)
+                              .colorScheme
+                              .surfaceContainerHighest
+                              .withValues(alpha: 0.45),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Row(
+                              children: [
+                                Icon(
+                                  Icons.date_range_outlined,
+                                  size: 16,
+                                  color: isFullEventRange
+                                      ? Theme.of(ctx).colorScheme.onSurfaceVariant
+                                      : AppTheme.primaryColor,
+                                ),
+                                const SizedBox(width: 7),
+                                Expanded(
+                                  child: Text(
+                                    isFullEventRange
+                                        ? 'Zeitraum: Gesamtes Event'
+                                        : 'Teilzeitraum: ${fmtShortDay(selStartDay)} – ${fmtShortDay(selEndDay)}',
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: isFullEventRange
+                                          ? null
+                                          : AppTheme.primaryColor,
+                                    ),
+                                  ),
+                                ),
+                                TextButton.icon(
+                                  style: TextButton.styleFrom(
+                                    visualDensity: VisualDensity.compact,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 4,
+                                    ),
+                                  ),
+                                  onPressed: () => setLocal(
+                                    () => editingPeriod = !editingPeriod,
+                                  ),
+                                  icon: Icon(
+                                    editingPeriod
+                                        ? Icons.expand_less_rounded
+                                        : Icons.tune_rounded,
+                                    size: 16,
+                                  ),
+                                  label: Text(
+                                    editingPeriod ? 'Fertig' : 'Zeitraum anpassen',
+                                    style: const TextStyle(fontSize: 12),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            if (editingPeriod) ...[
+                              const SizedBox(height: 8),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: InputDecorator(
+                                      decoration: const InputDecoration(
+                                        labelText: 'Von',
+                                        isDense: true,
+                                        contentPadding: EdgeInsets.symmetric(
+                                          horizontal: 10,
+                                          vertical: 4,
+                                        ),
+                                      ),
+                                      child: DropdownButtonHideUnderline(
+                                        child: DropdownButton<DateTime>(
+                                          value: selStartDay,
+                                          isDense: true,
+                                          isExpanded: true,
+                                          items: evDays
+                                              .map(
+                                                (d) => DropdownMenuItem(
+                                                  value: d,
+                                                  child: Text(
+                                                    fmtShortDay(d),
+                                                    style: const TextStyle(
+                                                      fontSize: 12.5,
+                                                    ),
+                                                  ),
+                                                ),
+                                              )
+                                              .toList(),
+                                          onChanged: (d) {
+                                            if (d == null) return;
+                                            setLocal(() {
+                                              selStartDay = d;
+                                              if (selEndDay
+                                                  .isBefore(selStartDay)) {
+                                                selEndDay = selStartDay;
+                                              }
+                                            });
+                                          },
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: InputDecorator(
+                                      decoration: const InputDecoration(
+                                        labelText: 'Bis',
+                                        isDense: true,
+                                        contentPadding: EdgeInsets.symmetric(
+                                          horizontal: 10,
+                                          vertical: 4,
+                                        ),
+                                      ),
+                                      child: DropdownButtonHideUnderline(
+                                        child: DropdownButton<DateTime>(
+                                          value: selEndDay,
+                                          isDense: true,
+                                          isExpanded: true,
+                                          items: evDays
+                                              .where(
+                                                (d) => !d.isBefore(selStartDay),
+                                              )
+                                              .map(
+                                                (d) => DropdownMenuItem(
+                                                  value: d,
+                                                  child: Text(
+                                                    fmtShortDay(d),
+                                                    style: const TextStyle(
+                                                      fontSize: 12.5,
+                                                    ),
+                                                  ),
+                                                ),
+                                              )
+                                              .toList(),
+                                          onChanged: (d) {
+                                            if (d == null) return;
+                                            setLocal(() => selEndDay = d);
+                                          },
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  if (!isFullEventRange)
+                                    IconButton(
+                                      tooltip: 'Auf gesamtes Event zurücksetzen',
+                                      visualDensity: VisualDensity.compact,
+                                      onPressed: () => setLocal(() {
+                                        selStartDay = evStartDay;
+                                        selEndDay = evEndDay;
+                                      }),
+                                      icon: const Icon(Icons.restart_alt_rounded, size: 19),
+                                    ),
+                                ],
+                              ),
+                              if (isSubSplitOfSlot)
+                                CheckboxListTile(
+                                  dense: true,
+                                  contentPadding: EdgeInsets.zero,
+                                  controlAffinity: ListTileControlAffinity.leading,
+                                  value: keepRemainder,
+                                  onChanged: (v) =>
+                                      setLocal(() => keepRemainder = v ?? true),
+                                  title: const Text(
+                                    'Übrige Tage als eigene Position behalten',
+                                    style: TextStyle(fontSize: 12),
+                                  ),
+                                ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ],
                     if (tandemConflict != null) ...[
                       const SizedBox(height: 10),
                       _NoticeBanner(
@@ -1605,6 +1846,7 @@ class _EventUpsertViewState extends State<EventUpsertView> {
                         : () {
                             final m = members
                                 .firstWhere((x) => x.id == selectedUserId);
+                            final ts = subRangeTs(selStartDay, selEndDay);
                             setState(() {
                               _team[index] = tm.copyWith(
                                 userId: m.id,
@@ -1613,7 +1855,61 @@ class _EventUpsertViewState extends State<EventUpsertView> {
                                 role: role,
                                 status: EventUserStatusEnum.pending_user.name,
                                 clearSwap: true,
+                                assignmentStart: ts.start,
+                                assignmentEnd: ts.end,
+                                clearPeriod: ts.start == null,
                               );
+                              if (isMultiDay &&
+                                  isSubSplitOfSlot &&
+                                  keepRemainder) {
+                                void addRem(DateTime rStart, DateTime rEnd) {
+                                  final rTs = subRangeTs(rStart, rEnd);
+                                  final keepPrev =
+                                      !_isOpenSlot(tm) && tm.userId != m.id;
+                                  _team.add(
+                                    keepPrev
+                                        ? tm.copyWith(
+                                            clearAssignmentId: true,
+                                            clearSwap: true,
+                                            role: role,
+                                            assignmentStart: rTs.start,
+                                            assignmentEnd: rTs.end,
+                                            clearPeriod: rTs.start == null,
+                                          )
+                                        : TeamMember(
+                                            userId:
+                                                "slot_${DateTime.now().microsecondsSinceEpoch}_${rStart.day}",
+                                            name: "Offene Stelle",
+                                            role: role,
+                                            status:
+                                                EventUserStatusEnum.open.name,
+                                            assignmentStart: rTs.start,
+                                            assignmentEnd: rTs.end,
+                                          ),
+                                  );
+                                }
+
+                                if (selStartDay.isAfter(origSlotStartDay)) {
+                                  addRem(
+                                    origSlotStartDay,
+                                    DateTime(
+                                      selStartDay.year,
+                                      selStartDay.month,
+                                      selStartDay.day - 1,
+                                    ),
+                                  );
+                                }
+                                if (selEndDay.isBefore(origSlotEndDay)) {
+                                  addRem(
+                                    DateTime(
+                                      selEndDay.year,
+                                      selEndDay.month,
+                                      selEndDay.day + 1,
+                                    ),
+                                    origSlotEndDay,
+                                  );
+                                }
+                              }
                             });
                             Navigator.pop(ctx);
                           },
@@ -1623,6 +1919,60 @@ class _EventUpsertViewState extends State<EventUpsertView> {
                 ),
               FilledButton(
                 onPressed: () async {
+                  final ts = subRangeTs(selStartDay, selEndDay);
+                  void appendRemainders(String? newUid) {
+                    if (!isMultiDay || !isSubSplitOfSlot || !keepRemainder) {
+                      return;
+                    }
+                    void addRem(DateTime rStart, DateTime rEnd) {
+                      final rTs = subRangeTs(rStart, rEnd);
+                      final keepPrev = newUid != null &&
+                          !_isOpenSlot(tm) &&
+                          tm.userId != newUid;
+                      _team.add(
+                        keepPrev
+                            ? tm.copyWith(
+                                clearAssignmentId: true,
+                                clearSwap: true,
+                                role: role,
+                                assignmentStart: rTs.start,
+                                assignmentEnd: rTs.end,
+                                clearPeriod: rTs.start == null,
+                              )
+                            : TeamMember(
+                                userId:
+                                    "slot_${DateTime.now().microsecondsSinceEpoch}_${rStart.day}",
+                                name: "Offene Stelle",
+                                role: role,
+                                status: EventUserStatusEnum.open.name,
+                                assignmentStart: rTs.start,
+                                assignmentEnd: rTs.end,
+                              ),
+                      );
+                    }
+
+                    if (selStartDay.isAfter(origSlotStartDay)) {
+                      addRem(
+                        origSlotStartDay,
+                        DateTime(
+                          selStartDay.year,
+                          selStartDay.month,
+                          selStartDay.day - 1,
+                        ),
+                      );
+                    }
+                    if (selEndDay.isBefore(origSlotEndDay)) {
+                      addRem(
+                        DateTime(
+                          selEndDay.year,
+                          selEndDay.month,
+                          selEndDay.day + 1,
+                        ),
+                        origSlotEndDay,
+                      );
+                    }
+                  }
+
                   if (selectedUserId == null) {
                     setState(() {
                       _team[index] = tm.copyWith(
@@ -1633,7 +1983,11 @@ class _EventUpsertViewState extends State<EventUpsertView> {
                         role: role,
                         status: EventUserStatusEnum.open.name,
                         clearSwap: true,
+                        assignmentStart: ts.start,
+                        assignmentEnd: ts.end,
+                        clearPeriod: ts.start == null,
                       );
+                      appendRemainders(null);
                     });
                     Navigator.pop(ctx);
                     return;
@@ -1661,7 +2015,11 @@ class _EventUpsertViewState extends State<EventUpsertView> {
                       status: changedPerson
                           ? EventUserStatusEnum.accepted_flight_school.name
                           : tm.status,
+                      assignmentStart: ts.start,
+                      assignmentEnd: ts.end,
+                      clearPeriod: ts.start == null,
                     );
+                    appendRemainders(m.id);
                   });
                   Navigator.pop(ctx);
                 },
@@ -2288,7 +2646,15 @@ class _EventUpsertViewState extends State<EventUpsertView> {
                                     ],
                                   ),
                                   subtitle: Text(
-                                    '${tm.roleLabel} · ${st.label()}${_isPersisted(tm) ? "" : " (neu)"}',
+                                    () {
+                                      final period = tm.shortPeriodLabel(
+                                        _start,
+                                        _end,
+                                      );
+                                      final periodSuffix =
+                                          period != null ? ' · $period' : '';
+                                      return '${tm.roleLabel}$periodSuffix · ${st.label()}${_isPersisted(tm) ? "" : " (neu)"}';
+                                    }(),
                                   ),
                                   trailing: const Icon(Icons.edit_outlined),
                                   onTap: _saving

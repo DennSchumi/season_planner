@@ -202,6 +202,7 @@ class RequestsOpportunitiesWidget extends StatelessWidget {
     }
 
     final visibleEvents = events.where((event) {
+      if (event.isOverviewOnly) return false;
       final fs = fsById[event.flightSchoolId];
       if (fs == null) return false;
       if (fs.membershipStatus != MembershipStatusEnum.active) return false;

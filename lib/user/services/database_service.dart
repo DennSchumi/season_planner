@@ -677,6 +677,7 @@ class DatabaseService {
             final eventDocId = evRow.$id;
             final eventData = evRow.data;
             final assignments = allAssignmentsByEventId[eventDocId] ?? const [];
+            var addedRowForEvent = false;
 
             DateTime startTime;
             DateTime endTime;
@@ -743,6 +744,21 @@ class DatabaseService {
                 final previousEndTime =
                     prevEndRaw.isEmpty ? null : DateTime.tryParse(prevEndRaw);
 
+                final rawAssignStart =
+                    (data['assignment_start'] ?? '').toString().trim();
+                final rawAssignEnd =
+                    (data['assignment_end'] ?? '').toString().trim();
+                final assignStart = rawAssignStart.isEmpty
+                    ? null
+                    : DateTime.tryParse(rawAssignStart);
+                final assignEnd = rawAssignEnd.isEmpty
+                    ? null
+                    : DateTime.tryParse(rawAssignEnd);
+                final hasPartialPeriod =
+                    assignStart != null && assignEnd != null;
+                final effStart = hasPartialPeriod ? assignStart : startTime;
+                final effEnd = hasPartialPeriod ? assignEnd : endTime;
+
                 if (stage == 1 || (isExtendedTeam && !isOwnBinding && !isOwnDirectRequest)) {
                   if (isOwnBinding || isOwnDirectRequest) {
                     seenStage1EventIds.add(eventDocId);
@@ -752,8 +768,10 @@ class DatabaseService {
                       flightSchoolId: flightSchool.id,
                       identifier: (eventData['identifier'] ?? '').toString(),
                       status: EventStatusEnum.parse(eventData['status']),
-                      startTime: startTime,
-                      endTime: endTime,
+                      startTime: effStart,
+                      endTime: effEnd,
+                      fullEventStartTime: hasPartialPeriod ? startTime : null,
+                      fullEventEndTime: hasPartialPeriod ? endTime : null,
                       displayName:
                           (eventData['display_name'] ?? 'Event').toString(),
                       team: const [],
@@ -821,8 +839,10 @@ class DatabaseService {
                   flightSchoolId: flightSchool.id,
                   identifier: (eventData['identifier'] ?? '').toString(),
                   status: EventStatusEnum.parse(eventData['status']),
-                  startTime: startTime,
-                  endTime: endTime,
+                  startTime: effStart,
+                  endTime: effEnd,
+                  fullEventStartTime: hasPartialPeriod ? startTime : null,
+                  fullEventEndTime: hasPartialPeriod ? endTime : null,
                   displayName:
                       (eventData['display_name'] ?? 'Event').toString(),
                   team: teamMembers,
@@ -848,6 +868,7 @@ class DatabaseService {
                   previousStartTime: previousStartTime,
                   previousEndTime: previousEndTime,
                 ));
+                addedRowForEvent = true;
               } catch (rowErr) {
                 debugPrint('Skipping malformed assignment ${item.id}: $rowErr');
               }
@@ -879,6 +900,33 @@ class DatabaseService {
                 planningPeriodId: period?.id,
                 planningStage: stage == 1 ? 1 : stage,
                 seriesId: eventData['series_id']?.toString(),
+              ));
+            } else if (!isTandemOnly &&
+                !isExtendedTeam &&
+                stage >= 2 &&
+                !addedRowForEvent &&
+                !userScheduledEventIds.contains(eventDocId)) {
+              // Stammteam: auch vollständig besetzte oder ohne offene Rollen angelegte
+              // Schul-Events als reines ausgegrautes Kalender-Übersichtsevent mitliefern
+              schoolEvents.add(Event(
+                id: 'overview_$eventDocId',
+                eventDocId: eventDocId,
+                flightSchoolId: flightSchool.id,
+                identifier: '',
+                status: EventStatusEnum.parse(eventData['status']),
+                startTime: startTime,
+                endTime: endTime,
+                displayName: (eventData['display_name'] ?? 'Event').toString(),
+                location: (eventData['location'] ?? '').toString(),
+                team: const [],
+                notes: '',
+                role: '',
+                assignmentStatus: EventUserStatusEnum.open,
+                planningPeriodId: period?.id ??
+                    (storedPeriodId.isEmpty ? null : storedPeriodId),
+                planningStage: stage,
+                seriesId: eventData['series_id']?.toString(),
+                isOverviewOnly: true,
               ));
             }
           }
@@ -1314,6 +1362,10 @@ class DatabaseService {
           "status": tm.status,
           "events": created.id,
           "swap_offered": false,
+          if (tm.assignmentStart != null)
+            "assignment_start": tm.assignmentStart!.toIso8601String(),
+          if (tm.assignmentEnd != null)
+            "assignment_end": tm.assignmentEnd!.toIso8601String(),
         },
         permissions: assignPerms,
       );
@@ -1445,108 +1497,90 @@ class DatabaseService {
       ],
     );
 
-    final Map<String, dynamic> existingByKey = {};
-    for (final doc in existing.rows) {
-      final data = doc.data;
-      final userId = (data["user_id"] ?? "").toString();
-      final key = userId.isEmpty ? "slot:${doc.$id}" : "user:$userId";
+    final Map<String, Map<String, dynamic>> existingById = {
+      for (final doc in existing.rows) doc.$id: doc.data,
+    };
 
-      existingByKey[key] = {
-        "docId": doc.$id,
-        "user_id": userId,
-        "role": (data["role"] ?? "").toString(),
-        "status": (data["status"] ?? "").toString(),
-      };
+    String? normIso(dynamic raw) {
+      final s = (raw ?? '').toString().trim();
+      if (s.isEmpty) return null;
+      return DateTime.tryParse(s)?.toUtc().toIso8601String() ?? s;
     }
 
-    final Map<String, TeamMember> newByKey = {};
-    int slotIndex = 0;
+    final keptIds = <String>{};
+    final assignPerms = SecurityPrivacyService.schoolMemberUpdatePerms(fs.id);
+
     for (final tm in event.team) {
-      if (tm.isSlot) {
-        newByKey["slot:new:$slotIndex"] = tm;
-        slotIndex++;
+      final existingId = tm.assignmentId;
+      final existingData =
+          (existingId != null && existingId.isNotEmpty)
+              ? existingById[existingId]
+              : null;
+
+      final nextUserId = tm.isSlot ? "" : tm.userId;
+      final nextName = tm.isSlot ? "" : tm.name;
+      final nextStartIso = tm.assignmentStart?.toIso8601String();
+      final nextEndIso = tm.assignmentEnd?.toIso8601String();
+
+      if (existingData != null && existingId != null && !keptIds.contains(existingId)) {
+        keptIds.add(existingId);
+        final oldUserId = (existingData["user_id"] ?? "").toString();
+        final oldName = (existingData["name"] ?? "").toString();
+        final oldRole = (existingData["role"] ?? "").toString();
+        final oldStatus = (existingData["status"] ?? "").toString();
+        final oldStart = normIso(existingData["assignment_start"]);
+        final oldEnd = normIso(existingData["assignment_end"]);
+        final cmpNextStart = normIso(nextStartIso);
+        final cmpNextEnd = normIso(nextEndIso);
+
+        if (oldUserId != nextUserId ||
+            oldName != nextName ||
+            oldRole != tm.role ||
+            oldStatus != tm.status ||
+            oldStart != cmpNextStart ||
+            oldEnd != cmpNextEnd) {
+          await tablesDB.updateRow(
+            databaseId: fs.databaseId,
+            tableId: fs.teamAssignmentsEventsCollectionId,
+            rowId: existingId,
+            data: {
+              "user_id": nextUserId,
+              "name": nextName,
+              "role": tm.role,
+              "status": tm.status,
+              "assignment_start": nextStartIso,
+              "assignment_end": nextEndIso,
+              if (oldUserId != nextUserId) "swap_offered": false,
+            },
+          );
+        }
       } else {
-        newByKey["user:${tm.userId}"] = tm;
+        await tablesDB.createRow(
+          databaseId: fs.databaseId,
+          tableId: fs.teamAssignmentsEventsCollectionId,
+          rowId: ID.unique(),
+          data: {
+            "user_id": nextUserId,
+            "name": nextName,
+            "role": tm.role,
+            "status": tm.status,
+            "events": event.id,
+            "swap_offered": false,
+            if (nextStartIso != null) "assignment_start": nextStartIso,
+            if (nextEndIso != null) "assignment_end": nextEndIso,
+          },
+          permissions: assignPerms,
+        );
       }
     }
 
-    for (final entry in existingByKey.entries) {
-      final key = entry.key;
-      final docId = (entry.value["docId"] as String);
-
-      if (key.startsWith("user:")) {
-        if (!newByKey.containsKey(key)) {
-          await tablesDB.deleteRow(
-            databaseId: fs.databaseId,
-            tableId: fs.teamAssignmentsEventsCollectionId,
-            rowId: docId,
-          );
-        }
-      } else if (key.startsWith("slot:")) {
+    for (final docId in existingById.keys) {
+      if (!keptIds.contains(docId)) {
         await tablesDB.deleteRow(
           databaseId: fs.databaseId,
           tableId: fs.teamAssignmentsEventsCollectionId,
           rowId: docId,
         );
-      }
-    }
-
-    final assignPerms = SecurityPrivacyService.schoolMemberUpdatePerms(fs.id);
-    for (final entry in newByKey.entries) {
-      final key = entry.key;
-      final tm = entry.value;
-
-      if (key.startsWith("slot:new:")) {
-        await tablesDB.createRow(
-          databaseId: fs.databaseId,
-          tableId: fs.teamAssignmentsEventsCollectionId,
-          rowId: ID.unique(),
-          data: {
-            "user_id": "",
-            "name": "",
-            "role": tm.role,
-            "status": tm.status,
-            "events": event.id,
-            "swap_offered": false,
-          },
-          permissions: assignPerms,
-        );
-        continue;
-      }
-
-      final existingEntry = existingByKey[key];
-      if (existingEntry == null) {
-        await tablesDB.createRow(
-          databaseId: fs.databaseId,
-          tableId: fs.teamAssignmentsEventsCollectionId,
-          rowId: ID.unique(),
-          data: {
-            "user_id": tm.userId,
-            "name": tm.name,
-            "role": tm.role,
-            "status": tm.status,
-            "events": event.id,
-            "swap_offered": false,
-          },
-          permissions: assignPerms,
-        );
-      } else {
-        final docId = existingEntry["docId"] as String;
-        final oldRole = existingEntry["role"] as String;
-        final oldStatus = existingEntry["status"] as String;
-
-        if (oldRole != tm.role || oldStatus != tm.status) {
-          await tablesDB.updateRow(
-            databaseId: fs.databaseId,
-            tableId: fs.teamAssignmentsEventsCollectionId,
-            rowId: docId,
-            data: {
-              "role": tm.role,
-              "status": tm.status,
-              "name": tm.name,
-            },
-          );
-        }
       }
     }
 

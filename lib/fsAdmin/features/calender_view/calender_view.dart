@@ -11,7 +11,9 @@ import 'package:season_planner/core/widgets/calender_widget.dart';
 import 'package:season_planner/core/widgets/ics_subscription_dialog.dart';
 import 'package:season_planner/core/widgets/tandem_dialogs.dart';
 import 'package:season_planner/core/widgets/ux_components.dart';
+import 'package:season_planner/fsAdmin/features/calender_view/widgets/admin_year_table_view.dart';
 import 'package:season_planner/fsAdmin/features/manage_tandem/manage_tandem_view.dart';
+import 'package:season_planner/fsAdmin/features/widgets/admin_event_preview_sheet.dart';
 import 'package:season_planner/fsAdmin/features/widgets/event_upsert_view.dart';
 import 'package:season_planner/fsAdmin/flight_school_provider.dart';
 import 'package:season_planner/fsAdmin/services/flight_school_service.dart';
@@ -36,6 +38,7 @@ class CalenderViewFlightSchool extends StatefulWidget {
 class _CalenderViewFlightSchool extends State<CalenderViewFlightSchool> {
   final _planningService = PlanningService();
   DateTime? _selectedDay;
+  int? _tableSelectedYear;
   List<AvailabilitySubmission> _schoolSubmissions = [];
   String? _loadedSchoolId;
   bool _loadingArchive = false;
@@ -95,17 +98,68 @@ class _CalenderViewFlightSchool extends State<CalenderViewFlightSchool> {
     setState(() => _schoolSubmissions = list);
   }
 
-  void _openCreateEvent({DateTime? initialDate, Event? duplicateFrom}) {
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => EventUpsertView(
+  Future<void> _ensureArchiveForYear(int year) async {
+    if (_loadingArchive) return;
+    if (!DataWindow.isYearOutsideDefaultWindow(year)) return;
+    final fsProvider = context.read<FlightSchoolProvider>();
+    final current = fsProvider.flightSchool;
+    if (current == null || fsProvider.includeArchive) return;
+
+    setState(() => _loadingArchive = true);
+    try {
+      fsProvider.setIncludeArchive(true);
+      final svc = FlightSchoolService();
+      final results = await Future.wait([
+        svc.refreshEventsOnly(current, includeArchive: true),
+        svc.refreshTandemOnly(current, includeArchive: true),
+      ]);
+      if (!mounted) return;
+      var updated = current.copyWith(hasLoadedArchive: true);
+      if (results[0] != null) {
+        updated = updated.copyWith(events: results[0]!.events);
+      }
+      if (results[1] != null) {
+        updated = updated.copyWith(
+          tandemDuties: results[1]!.tandemDuties,
+          tandemDemands: results[1]!.tandemDemands,
+        );
+      }
+      fsProvider.applyPartialUpdate(updated);
+    } finally {
+      if (mounted) setState(() => _loadingArchive = false);
+    }
+  }
+
+  Future<void> _saveEventQuick(Event updated) async {
+    await DatabaseService().updateEventWithTeam(
+      context: context,
+      event: updated,
+    );
+    if (!mounted) return;
+    context.read<FlightSchoolProvider>().reloadFlightSchoolInBackground(
+          FlightSchoolService().getFlightSchool,
+        );
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Zuteilung für „${updated.displayName}“ gespeichert.'),
+      ),
+    );
+  }
+
+  void _openCreateEvent({
+    DateTime? initialDate,
+    Event? duplicateFrom,
+    BuildContext? hostContext,
+    bool preferDialogOnDesktop = false,
+  }) {
+    final targetCtx = hostContext ?? context;
+    Widget buildUpsert() => EventUpsertView(
           initialEvent: null,
           initialDate: initialDate,
           duplicateFromEvent: duplicateFrom,
           onSave: (event) async {
             await DatabaseService().createEventWithTeam(
-              context: context,
+              context: targetCtx,
               event: event,
             );
             if (!mounted) return;
@@ -113,20 +167,45 @@ class _CalenderViewFlightSchool extends State<CalenderViewFlightSchool> {
                   FlightSchoolService().getFlightSchool,
                 );
           },
+        );
+
+    if (preferDialogOnDesktop && targetCtx.isDesktop) {
+      final size = MediaQuery.sizeOf(targetCtx);
+      showDialog<void>(
+        context: targetCtx,
+        builder: (_) => Dialog(
+          insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+          clipBehavior: Clip.antiAlias,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: 840,
+              maxHeight: size.height * 0.90,
+            ),
+            child: buildUpsert(),
+          ),
         ),
-      ),
+      );
+      return;
+    }
+
+    Navigator.push(
+      targetCtx,
+      MaterialPageRoute(builder: (_) => buildUpsert()),
     );
   }
 
-  void _openEditEvent(Event e) {
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => EventUpsertView(
+  void _openEditEvent(
+    Event e, {
+    BuildContext? hostContext,
+    bool preferDialogOnDesktop = false,
+  }) {
+    final targetCtx = hostContext ?? context;
+    Widget buildUpsert() => EventUpsertView(
           initialEvent: e,
           onSave: (updated) async {
             await DatabaseService().updateEventWithTeam(
-              context: context,
+              context: targetCtx,
               event: updated,
             );
             if (!mounted) return;
@@ -136,7 +215,7 @@ class _CalenderViewFlightSchool extends State<CalenderViewFlightSchool> {
           },
           onDelete: (toDelete) async {
             final ok = await DatabaseService().deleteEventWithTeam(
-              context: context,
+              context: targetCtx,
               event: toDelete,
             );
             if (ok && mounted) {
@@ -147,16 +226,64 @@ class _CalenderViewFlightSchool extends State<CalenderViewFlightSchool> {
             return ok;
           },
           onDuplicate: (source) {
-            _openCreateEvent(duplicateFrom: source);
+            _openCreateEvent(
+              duplicateFrom: source,
+              hostContext: targetCtx,
+              preferDialogOnDesktop: preferDialogOnDesktop,
+            );
           },
+        );
+
+    if (preferDialogOnDesktop && targetCtx.isDesktop) {
+      final size = MediaQuery.sizeOf(targetCtx);
+      showDialog<void>(
+        context: targetCtx,
+        builder: (_) => Dialog(
+          insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+          clipBehavior: Clip.antiAlias,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: 840,
+              maxHeight: size.height * 0.90,
+            ),
+            child: buildUpsert(),
+          ),
         ),
-      ),
+      );
+      return;
+    }
+
+    Navigator.push(
+      targetCtx,
+      MaterialPageRoute(builder: (_) => buildUpsert()),
     );
   }
 
-  Future<void> _openTandemDemandSettings(DateTime _) async {
+  void _openEventFromTable(BuildContext hostCtx, Event e) {
+    if (hostCtx.isDesktop) {
+      _openEditEvent(e, hostContext: hostCtx, preferDialogOnDesktop: true);
+      return;
+    }
+    final fs = context.read<FlightSchoolProvider>().flightSchool;
+    if (fs == null) {
+      _openEditEvent(e, hostContext: hostCtx);
+      return;
+    }
+    showAdminEventPreviewSheet(
+      hostCtx,
+      event: e,
+      flightSchool: fs,
+      onOpenEdit: () async => _openEditEvent(e, hostContext: hostCtx),
+    );
+  }
+
+  Future<void> _openTandemDemandSettings(
+    DateTime _, {
+    BuildContext? hostContext,
+  }) async {
     await Navigator.push(
-      context,
+      hostContext ?? context,
       MaterialPageRoute(builder: (_) => const ManageTandemView()),
     );
     if (!mounted) return;
@@ -165,11 +292,15 @@ class _CalenderViewFlightSchool extends State<CalenderViewFlightSchool> {
         );
   }
 
-  Future<void> _assignTandemForDay(DateTime date) async {
+  Future<void> _assignTandemForDay(
+    DateTime date, {
+    BuildContext? hostContext,
+  }) async {
+    final targetCtx = hostContext ?? context;
     final fs = context.read<FlightSchoolProvider>().flightSchool;
     if (fs == null || !fs.tandemEnabled) return;
     final saved = await showAdminAssignTandemDialog(
-      context: context,
+      context: targetCtx,
       fs: fs,
       initialDate: date,
       teamAvailabilities: _schoolSubmissions,
@@ -339,6 +470,61 @@ class _CalenderViewFlightSchool extends State<CalenderViewFlightSchool> {
           events: fs.events,
           flightSchoolById: (_) => fs,
           showFlightSchool: false,
+          tableViewBuilder: (tableCtx, visibleMonth) {
+            return AdminYearTableView(
+              flightSchool: fs,
+              availabilityEntries: _schoolSubmissions,
+              onEnsureYearLoaded: _ensureArchiveForYear,
+              onEventTap: (ev) => _openEventFromTable(tableCtx, ev),
+              onCreateEventForDay: (date) => _openCreateEvent(
+                initialDate: date,
+                hostContext: tableCtx,
+                preferDialogOnDesktop: true,
+              ),
+              onSaveEvent: _saveEventQuick,
+              onAdminAssignTandem: fs.tandemEnabled
+                  ? (d) => _assignTandemForDay(d, hostContext: tableCtx)
+                  : null,
+              onManageTandemDemand: fs.tandemEnabled
+                  ? (d) => _openTandemDemandSettings(d, hostContext: tableCtx)
+                  : null,
+              onDecideTandemDuty: fs.tandemEnabled ? _decideTandemDuty : null,
+              onDeleteTandemDuty: fs.tandemEnabled ? _deleteTandemDuty : null,
+              initialYear: _tableSelectedYear ?? visibleMonth.year,
+              initialMonth: visibleMonth.month,
+              onYearChanged: (y) => _tableSelectedYear = y,
+              onToggleFullscreen: () {
+                final curYear = _tableSelectedYear ?? visibleMonth.year;
+                openAdminYearTableFullscreen(
+                  tableCtx,
+                  watchFlightSchool: (ctx) =>
+                      ctx.watch<FlightSchoolProvider>().flightSchool ?? fs,
+                  availabilityEntries: _schoolSubmissions,
+                  onEnsureYearLoaded: _ensureArchiveForYear,
+                  onEventTap: _openEventFromTable,
+                  onCreateEventForDay: (ctx, date) => _openCreateEvent(
+                    initialDate: date,
+                    hostContext: ctx,
+                    preferDialogOnDesktop: true,
+                  ),
+                  onSaveEvent: _saveEventQuick,
+                  onAdminAssignTandem: fs.tandemEnabled
+                      ? (ctx, d) => _assignTandemForDay(d, hostContext: ctx)
+                      : null,
+                  onManageTandemDemand: fs.tandemEnabled
+                      ? (ctx, d) =>
+                          _openTandemDemandSettings(d, hostContext: ctx)
+                      : null,
+                  onDecideTandemDuty:
+                      fs.tandemEnabled ? _decideTandemDuty : null,
+                  onDeleteTandemDuty:
+                      fs.tandemEnabled ? _deleteTandemDuty : null,
+                  initialYear: curYear,
+                  initialMonth: visibleMonth.month,
+                );
+              },
+            );
+          },
           stage1Periods: stage1Periods,
           availabilityEntries: _schoolSubmissions,
           isAdminAvailabilityView: true,

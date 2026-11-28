@@ -37,6 +37,8 @@ class NotificationService extends ChangeNotifier {
 
   static const String _kPrefsStorageKey = 'sp_notification_prefs_v1';
   static const String _kSeenKeysStorageKey = 'sp_notification_seen_keys_v1';
+  static const String _kPermissionPromptedKey =
+      'sp_notif_permission_prompted_v1';
   static const String _kAppwritePrefField = 'notif_prefs';
   static const int _kMaxSeenKeys = 500;
   static const int _kMaxHistory = 30;
@@ -48,6 +50,7 @@ class NotificationService extends ChangeNotifier {
   bool _initialized = false;
   bool _primedUser = false;
   bool _primedAdmin = false;
+  bool _permissionPromptShownThisSession = false;
   String? _loadedForUserId;
   OverlayEntry? _activeOverlay;
   Timer? _overlayTimer;
@@ -167,8 +170,97 @@ class NotificationService extends ChangeNotifier {
     final result = kIsWeb
         ? await requestWebNotificationPermission()
         : await requestNativeNotificationPermission();
+    if (!kIsWeb && result == 'granted') {
+      try {
+        final authUser = await AuthService().getCurrentUser();
+        if (authUser != null) {
+          unawaited(syncNativePushTarget(userId: authUser.$id));
+        }
+      } catch (_) {}
+    }
     notifyListeners();
     return result;
+  }
+
+  /// Fragt beim allerersten Öffnen der App einmalig freundlich nach der
+  /// Zustimmung für Push-Benachrichtigungen (funktioniert durch den expliziten
+  /// Button-Tipp zuverlässig auf Android, iOS und im Web/Safari).
+  Future<void> promptSystemPermissionOnFirstOpen(BuildContext context) async {
+    if (!_initialized) await init();
+    if (_permissionPromptShownThisSession) return;
+    if (!isSystemPushSupported) return;
+
+    final sp = await SharedPreferences.getInstance();
+    final perm = systemPermissionStatus;
+    if (perm == 'granted' || perm == 'denied') {
+      await sp.setBool(_kPermissionPromptedKey, true);
+      return;
+    }
+    if (sp.getBool(_kPermissionPromptedKey) == true) {
+      return;
+    }
+
+    _permissionPromptShownThisSession = true;
+    // Kurz warten, bis der Startscreen ruhig eingeblendet ist
+    await Future<void>.delayed(const Duration(milliseconds: 650));
+    if (!context.mounted) return;
+
+    final accepted = await showDialog<bool>(
+      context: context,
+      barrierDismissible: true,
+      builder: (ctx) {
+        final cs = Theme.of(ctx).colorScheme;
+        return AlertDialog(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(22),
+          ),
+          icon: Container(
+            width: 52,
+            height: 52,
+            decoration: BoxDecoration(
+              color: AppTheme.primaryTint,
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: const Icon(
+              Icons.notifications_active_outlined,
+              color: AppTheme.primaryColor,
+              size: 28,
+            ),
+          ),
+          title: const Text(
+            'Benachrichtigungen aktivieren?',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18),
+          ),
+          content: Text(
+            'Bleibe immer auf dem Laufenden – wir informieren dich per Push über neue Einsatz-Anfragen, Event Zu- & Absagen sowie wichtige Fristen. Alle Kategorien kannst du jederzeit unter Konto → Benachrichtigungen anpassen.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 13.5,
+              height: 1.45,
+              color: cs.onSurfaceVariant,
+            ),
+          ),
+          actionsAlignment: MainAxisAlignment.center,
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Später'),
+            ),
+            FilledButton.icon(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              icon: const Icon(Icons.notifications_outlined, size: 18),
+              label: const Text('Aktivieren'),
+            ),
+          ],
+        );
+      },
+    );
+
+    await sp.setBool(_kPermissionPromptedKey, true);
+    if (accepted == true) {
+      await requestSystemPermission();
+    }
   }
 
   void clearHistory() {
@@ -306,14 +398,68 @@ class NotificationService extends ChangeNotifier {
     }
 
     final runningSchoolIds = <String>{};
+    final notifiedStatusEventKeys = <String>{};
     final recentChecklistDueEvents =
         <({String id, String eventDocId, String name, String role})>[];
     final recentTimesheetDueEvents =
         <({String id, String eventDocId, String name, String role})>[];
     for (final ev in user.events) {
+      if (ev.isOverviewOnly) continue;
       final fs = fsById[ev.flightSchoolId];
       if (fs == null || fs.membershipStatus != MembershipStatusEnum.active) {
         continue;
+      }
+
+      final evKey = eventKey(ev);
+      final dateStr =
+          '${ev.startTime.day.toString().padLeft(2, '0')}.${ev.startTime.month.toString().padLeft(2, '0')}.';
+
+      // 3.0) Event-Statusänderung (Zugesagt / Abgesagt) & Terminverschiebung
+      //      für eigene eingeteilte oder angefragte/beworbene Events
+      final isUserInvolvedInEvent = ev.isOwnBindingAssignment ||
+          (!ev.isSwapOfferFromOther &&
+              (ev.assignmentStatus == EventUserStatusEnum.pending_user ||
+                  ev.assignmentStatus ==
+                      EventUserStatusEnum.pending_flight_school));
+      if (isUserInvolvedInEvent &&
+          !ev.endTime.isBefore(now.subtract(const Duration(days: 1))) &&
+          notifiedStatusEventKeys.add(evKey)) {
+        if (ev.status == EventStatusEnum.provisional) {
+          candidates.add(
+            AppNotificationEntry(
+              key: 'u_ev_status:$evKey:provisional',
+              category: NotificationCategory.eventStatusChanges,
+              title: 'Event zugesagt',
+              body:
+                  '„${ev.displayName}“ ($dateStr) findet statt und wurde zugesagt.',
+              createdAt: now,
+            ),
+          );
+        } else if (ev.status == EventStatusEnum.canceled) {
+          candidates.add(
+            AppNotificationEntry(
+              key: 'u_ev_status:$evKey:canceled',
+              category: NotificationCategory.eventStatusChanges,
+              title: 'Event abgesagt',
+              body: '„${ev.displayName}“ ($dateStr) wurde abgesagt.',
+              createdAt: now,
+            ),
+          );
+        }
+        if (ev.status != EventStatusEnum.canceled &&
+            ev.wasRescheduled &&
+            !ev.endTime.isBefore(now)) {
+          candidates.add(
+            AppNotificationEntry(
+              key: 'u_ev_resched:$evKey:${ev.startTime.toIso8601String()}',
+              category: NotificationCategory.eventStatusChanges,
+              title: 'Event verschoben',
+              body:
+                  '„${ev.displayName}“ hat einen neuen Termin ($dateStr).',
+              createdAt: now,
+            ),
+          );
+        }
       }
 
       // Laufendes eigenes Event für Inventarmanager-Check merken
@@ -354,8 +500,6 @@ class NotificationService extends ChangeNotifier {
       }
 
       final stage = fs.effectiveStageFor(ev);
-      final dateStr =
-          '${ev.startTime.day.toString().padLeft(2, '0')}.${ev.startTime.month.toString().padLeft(2, '0')}.';
 
       // 3a) Direktanfrage vom Admin an den Nutzer (nur wenn nicht zeitlich blockiert)
       if (!ev.isSwapOfferFromOther &&

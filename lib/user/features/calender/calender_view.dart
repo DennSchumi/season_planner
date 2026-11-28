@@ -356,14 +356,20 @@ class _CalenderView extends State<CalenderView> {
 
     // Pro Event maximal 1 Kalender-Balken; parallele offene Stellen desselben
     // Events werden als `siblingOpportunities` an EventDetailView durchgereicht.
+    // Für Stammteam-Mitglieder werden zusätzlich alle übrigen Schul-Events als
+    // deutlich ausgegraute, nicht anklickbare Übersichtseinträge eingeblendet.
     final groupedByEvent = <String, List<Event>>{};
+    final overviewFallbackByEventKey = <String, Event>{};
     for (final e in user.events) {
       if (!selectedSchoolIds.contains(e.flightSchoolId)) continue;
       final fs = fsById[e.flightSchoolId];
       final stage = fs?.effectiveStageFor(e) ?? e.planningStage;
+      final key = eventKey(e);
 
       bool include = false;
-      if (e.isOwnBindingAssignment) {
+      if (e.isOverviewOnly) {
+        include = false;
+      } else if (e.isOwnBindingAssignment) {
         include = true;
       } else if (!e.isSwapOfferFromOther &&
           (e.assignmentStatus == EventUserStatusEnum.pending_flight_school ||
@@ -394,8 +400,26 @@ class _CalenderView extends State<CalenderView> {
         }
       }
 
-      if (!include) continue;
-      groupedByEvent.putIfAbsent(eventKey(e), () => []).add(e);
+      if (include) {
+        groupedByEvent.putIfAbsent(key, () => []).add(e);
+      } else if (fs != null &&
+          fs.membershipStatus == MembershipStatusEnum.active &&
+          !fs.isTandemOnly &&
+          !fs.isExtendedTeam) {
+        overviewFallbackByEventKey.putIfAbsent(
+          key,
+          () => e.copyWith(
+            id: 'overview_$key',
+            role: '',
+            team: const [],
+            notes: '',
+            assignmentStatus: EventUserStatusEnum.open,
+            swapOffered: false,
+            isSwapOfferFromOther: false,
+            isOverviewOnly: true,
+          ),
+        );
+      }
     }
 
     final events = <Event>[];
@@ -418,6 +442,77 @@ class _CalenderView extends State<CalenderView> {
         siblingsByEventKey[entry.key] = list;
       }
     }
+    for (final entry in overviewFallbackByEventKey.entries) {
+      if (!groupedByEvent.containsKey(entry.key)) {
+        events.add(entry.value);
+      }
+    }
+
+    // Bei Teilzeitraum-Zuweisungen (z. B. Mo–Mi eines Mo–So-Events) die übrigen
+    // Event-Tage im bekannten Grau (nicht anklickbar) im Kalender ergänzen,
+    // damit der Nutzer die tatsächliche Gesamtdauer des Events direkt sieht.
+    DateTime dateOnly(DateTime d) => DateTime(d.year, d.month, d.day);
+    final partialRemainders = <Event>[];
+    for (final ev in events) {
+      if (ev.isOverviewOnly) continue;
+      final fullStart = ev.fullEventStartTime;
+      final fullEnd = ev.fullEventEndTime;
+      if (fullStart == null || fullEnd == null) continue;
+
+      final evStartDay = dateOnly(ev.startTime);
+      final evEndDay = dateOnly(ev.endTime);
+      final fullStartDay = dateOnly(fullStart);
+      final fullEndDay = dateOnly(fullEnd);
+      final key = eventKey(ev);
+
+      if (fullStartDay.isBefore(evStartDay)) {
+        final beforeEndDay = DateTime(
+          evStartDay.year,
+          evStartDay.month,
+          evStartDay.day - 1,
+          23,
+          59,
+        );
+        partialRemainders.add(
+          ev.copyWith(
+            id: 'overview_pre_$key',
+            startTime: fullStart,
+            endTime: beforeEndDay,
+            role: '',
+            team: const [],
+            notes: '',
+            assignmentStatus: EventUserStatusEnum.open,
+            swapOffered: false,
+            isSwapOfferFromOther: false,
+            isOverviewOnly: true,
+          ),
+        );
+      }
+      if (fullEndDay.isAfter(evEndDay)) {
+        final afterStartDay = DateTime(
+          evEndDay.year,
+          evEndDay.month,
+          evEndDay.day + 1,
+          0,
+          0,
+        );
+        partialRemainders.add(
+          ev.copyWith(
+            id: 'overview_post_$key',
+            startTime: afterStartDay,
+            endTime: fullEnd,
+            role: '',
+            team: const [],
+            notes: '',
+            assignmentStatus: EventUserStatusEnum.open,
+            swapOffered: false,
+            isSwapOfferFromOther: false,
+            isOverviewOnly: true,
+          ),
+        );
+      }
+    }
+    events.addAll(partialRemainders);
 
     final tandemSchools = filteredActiveSchools
         .where((s) => s.tandemEnabled && s.isTandemPilot)
@@ -521,6 +616,7 @@ class _CalenderView extends State<CalenderView> {
                         );
                       },
                 onEventTap: (e) {
+                  if (e.isOverviewOnly) return;
                   final siblings =
                       siblingsByEventKey[eventKey(e)] ?? const <Event>[];
                   showEventPreviewSheet(

@@ -316,7 +316,7 @@ class UserBadgeStateService extends ChangeNotifier {
 
     // Event-Direktanfragen & Offene Stellen
     for (final ev in user.events) {
-      if (ev.endTime.isBefore(now)) continue;
+      if (ev.isOverviewOnly || ev.endTime.isBefore(now)) continue;
       final fs = fsById[ev.flightSchoolId];
       if (fs == null || fs.membershipStatus != MembershipStatusEnum.active) {
         continue;

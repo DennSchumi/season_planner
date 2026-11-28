@@ -497,7 +497,15 @@ class _AdminEventPreviewSheetState extends State<_AdminEventPreviewSheet> {
                                                       ),
                                                     ),
                                                     Text(
-                                                      tm.roleLabel,
+                                                      () {
+                                                        final p = tm.shortPeriodLabel(
+                                                          ev.startTime,
+                                                          ev.endTime,
+                                                        );
+                                                        return p != null
+                                                            ? '${tm.roleLabel} · $p'
+                                                            : tm.roleLabel;
+                                                      }(),
                                                       maxLines: 1,
                                                       overflow:
                                                           TextOverflow.ellipsis,
@@ -551,6 +559,26 @@ class _AdminEventPreviewSheetState extends State<_AdminEventPreviewSheet> {
                       ),
                     ),
                   ),
+
+                  // Auf Desktop fehlt die Wischgeste – klarer Button zur Bearbeitungsseite
+                  if (isDesktop) ...[
+                    const SizedBox(height: 14),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        OutlinedButton(
+                          onPressed: () => Navigator.of(context).pop(false),
+                          child: const Text('Schließen'),
+                        ),
+                        const SizedBox(width: 10),
+                        FilledButton.icon(
+                          onPressed: _openEdit,
+                          icon: const Icon(Icons.edit_outlined, size: 18),
+                          label: const Text('Event bearbeiten'),
+                        ),
+                      ],
+                    ),
+                  ],
                 ],
               ),
             ),

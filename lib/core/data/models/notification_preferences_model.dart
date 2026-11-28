@@ -3,6 +3,7 @@ import 'dart:convert';
 enum NotificationCategory {
   // Mitarbeiter – Einsätze & Planung
   assignmentRequests,
+  eventStatusChanges,
   swapRequests,
   openOpportunities,
   stage1Availability,
@@ -28,6 +29,7 @@ class NotificationPreferences {
 
   // Mitarbeiter – Einsätze & Planung
   final bool assignmentRequests;
+  final bool eventStatusChanges;
   final bool swapRequests;
   final bool openOpportunities;
   final bool stage1Availability;
@@ -47,6 +49,7 @@ class NotificationPreferences {
     this.enabled = true,
     this.inAppBanners = true,
     this.assignmentRequests = true,
+    this.eventStatusChanges = true,
     this.swapRequests = true,
     this.openOpportunities = true,
     this.stage1Availability = true,
@@ -63,6 +66,7 @@ class NotificationPreferences {
     if (!enabled) return false;
     return switch (cat) {
       NotificationCategory.assignmentRequests => assignmentRequests,
+      NotificationCategory.eventStatusChanges => eventStatusChanges,
       NotificationCategory.swapRequests => swapRequests,
       NotificationCategory.openOpportunities => openOpportunities,
       NotificationCategory.stage1Availability => stage1Availability,
@@ -80,6 +84,7 @@ class NotificationPreferences {
 
   int get activeUserCategoryCount => [
         assignmentRequests,
+        eventStatusChanges,
         swapRequests,
         openOpportunities,
         stage1Availability,
@@ -99,6 +104,7 @@ class NotificationPreferences {
     bool? enabled,
     bool? inAppBanners,
     bool? assignmentRequests,
+    bool? eventStatusChanges,
     bool? swapRequests,
     bool? openOpportunities,
     bool? stage1Availability,
@@ -114,6 +120,7 @@ class NotificationPreferences {
       enabled: enabled ?? this.enabled,
       inAppBanners: inAppBanners ?? this.inAppBanners,
       assignmentRequests: assignmentRequests ?? this.assignmentRequests,
+      eventStatusChanges: eventStatusChanges ?? this.eventStatusChanges,
       swapRequests: swapRequests ?? this.swapRequests,
       openOpportunities: openOpportunities ?? this.openOpportunities,
       stage1Availability: stage1Availability ?? this.stage1Availability,
@@ -134,6 +141,7 @@ class NotificationPreferences {
         'enabled': enabled,
         'inAppBanners': inAppBanners,
         'assignmentRequests': assignmentRequests,
+        'eventStatusChanges': eventStatusChanges,
         'swapRequests': swapRequests,
         'openOpportunities': openOpportunities,
         'stage1Availability': stage1Availability,
@@ -158,6 +166,7 @@ class NotificationPreferences {
       enabled: b('enabled'),
       inAppBanners: b('inAppBanners'),
       assignmentRequests: b('assignmentRequests'),
+      eventStatusChanges: b('eventStatusChanges'),
       swapRequests: b('swapRequests'),
       openOpportunities: b('openOpportunities'),
       stage1Availability: b('stage1Availability'),

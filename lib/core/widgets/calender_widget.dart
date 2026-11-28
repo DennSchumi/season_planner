@@ -9,7 +9,7 @@ import 'package:season_planner/core/widgets/ux_components.dart';
 
 typedef FlightSchoolResolver = dynamic Function(String flightSchoolId);
 
-enum _CalendarDisplayMode { month, agenda }
+enum _CalendarDisplayMode { month, agenda, table }
 
 class EventsCalendar extends StatefulWidget {
   final List<Event> events;
@@ -17,6 +17,10 @@ class EventsCalendar extends StatefulWidget {
   final bool redactStage1;
 
   final FlightSchoolResolver flightSchoolById;
+
+  /// Optional (Admin): schaltet die 3. Ansicht „Tabelle“ (Jahresplaner) frei.
+  final Widget Function(BuildContext context, DateTime visibleMonth)?
+      tableViewBuilder;
 
   /// Zeiträume in Planungsstufe 1 – werden im Kalender farblich hervorgehoben.
   final List<PlanningPeriod> stage1Periods;
@@ -66,6 +70,7 @@ class EventsCalendar extends StatefulWidget {
     super.key,
     required this.events,
     required this.flightSchoolById,
+    this.tableViewBuilder,
     this.stage1Periods = const [],
     this.availabilityEntries = const [],
     this.isAdminAvailabilityView = false,
@@ -159,14 +164,21 @@ class _EventsCalendarState extends State<EventsCalendar> {
     return event.planningStage;
   }
 
+  bool _isOverviewOnlyEvent(Event event) =>
+      widget.redactStage1 &&
+      event.isOverviewOnly &&
+      !event.isOwnBindingAssignment;
+
   bool _isAppliedEvent(Event event) =>
       widget.redactStage1 &&
+      !_isOverviewOnlyEvent(event) &&
       !event.isSwapOfferFromOther &&
       event.assignmentStatus == EventUserStatusEnum.pending_flight_school &&
       !event.isOwnBindingAssignment;
 
   bool _isDirectRequestEvent(Event event) =>
       widget.redactStage1 &&
+      !_isOverviewOnlyEvent(event) &&
       !event.isSwapOfferFromOther &&
       event.assignmentStatus == EventUserStatusEnum.pending_user &&
       !event.isOwnBindingAssignment;
@@ -184,6 +196,7 @@ class _EventsCalendarState extends State<EventsCalendar> {
 
   bool _isExtendedTeamRedacted(Event event) =>
       widget.redactStage1 &&
+      !_isOverviewOnlyEvent(event) &&
       _isExtendedTeamFor(event) &&
       !event.isOwnBindingAssignment &&
       !_isAppliedEvent(event) &&
@@ -191,6 +204,7 @@ class _EventsCalendarState extends State<EventsCalendar> {
 
   bool _isOpenOpportunityEvent(Event event) =>
       widget.redactStage1 &&
+      !_isOverviewOnlyEvent(event) &&
       !_isExtendedTeamRedacted(event) &&
       !event.isOwnBindingAssignment &&
       _effectiveStageFor(event) >= 2 &&
@@ -199,6 +213,7 @@ class _EventsCalendarState extends State<EventsCalendar> {
 
   bool _isStage1Redacted(Event event) =>
       widget.redactStage1 &&
+      !_isOverviewOnlyEvent(event) &&
       !_isExtendedTeamRedacted(event) &&
       _effectiveStageFor(event) == 1 &&
       !event.isOwnBindingAssignment &&
@@ -1428,13 +1443,15 @@ class _EventsCalendarState extends State<EventsCalendar> {
                             for (var i = 0; i < events.length; i++) ...[
                               () {
                                 final ev = events[i];
+                                final isOverviewMuted =
+                                    _isOverviewOnlyEvent(ev);
                                 final mutedByConflict =
                                     (hasConfirmedTandemOnDay || isPastDay) &&
                                     !ev.isOwnBindingAssignment;
                                 return _buildAgendaTile(
                                   ev,
                                   mutedByConflict: mutedByConflict,
-                                  onTap: mutedByConflict
+                                  onTap: (mutedByConflict || isOverviewMuted)
                                       ? null
                                       : () {
                                           Navigator.pop(ctx);
@@ -1464,6 +1481,7 @@ class _EventsCalendarState extends State<EventsCalendar> {
     VoidCallback? onTap,
     bool mutedByConflict = false,
   }) {
+    final isOverviewMuted = _isOverviewOnlyEvent(ev);
     final isApplied = _isAppliedEvent(ev);
     final isDirectRequest = _isDirectRequestEvent(ev);
     final isExtendedRedacted = _isExtendedTeamRedacted(ev);
@@ -1471,6 +1489,7 @@ class _EventsCalendarState extends State<EventsCalendar> {
     final isStage1 = _isStage1Redacted(ev);
     final style = _EventBarStyle.from(
       ev,
+      isOverviewMuted: isOverviewMuted,
       isStage1Redacted: isStage1,
       isExtendedTeamRedacted: isExtendedRedacted,
       isApplied: isApplied,
@@ -1478,6 +1497,7 @@ class _EventsCalendarState extends State<EventsCalendar> {
       isOpenOpportunity: isOpenOpp,
     );
     final hasSwap =
+        !isOverviewMuted &&
         !isStage1 &&
         !isExtendedRedacted &&
         !isApplied &&
@@ -1488,9 +1508,12 @@ class _EventsCalendarState extends State<EventsCalendar> {
     final fsName = _EventBar._fsName(fs);
     final isCanceled = ev.status == EventStatusEnum.canceled;
     final cs = Theme.of(context).colorScheme;
+    final effectiveOnTap = isOverviewMuted ? null : onTap;
 
     return Opacity(
-      opacity: mutedByConflict ? 0.45 : (isApplied ? 0.72 : 1.0),
+      opacity: isOverviewMuted
+          ? 0.45
+          : (mutedByConflict ? 0.45 : (isApplied ? 0.72 : 1.0)),
       child: CanceledEventDecorator(
         isCanceled: isCanceled,
         borderRadius: BorderRadius.circular(18),
@@ -1501,7 +1524,9 @@ class _EventsCalendarState extends State<EventsCalendar> {
               width: 10,
               height: 36,
               decoration: BoxDecoration(
-                color: mutedByConflict ? cs.outline : style.accent,
+                color: (mutedByConflict || isOverviewMuted)
+                    ? cs.outline
+                    : style.accent,
                 borderRadius: BorderRadius.circular(999),
               ),
             ),
@@ -1513,8 +1538,9 @@ class _EventsCalendarState extends State<EventsCalendar> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontWeight: FontWeight.w700,
-                      color: (isApplied || mutedByConflict)
+                      fontWeight:
+                          isOverviewMuted ? FontWeight.w500 : FontWeight.w700,
+                      color: (isApplied || mutedByConflict || isOverviewMuted)
                           ? cs.onSurfaceVariant
                           : null,
                       decoration:
@@ -1584,7 +1610,7 @@ class _EventsCalendarState extends State<EventsCalendar> {
                 ev.isSwapOfferFromOther
                     ? 'Tauschplatz frei${ev.role.isNotEmpty ? ' (${ev.roleLabel})' : ''}'
                     : 'Offene Stelle${ev.role.isNotEmpty ? ' (${ev.roleLabel})' : ''} · Jetzt bewerben'
-              else if (isExtendedRedacted)
+              else if (isExtendedRedacted || isOverviewMuted)
                 null
               else if (isStage1)
                 'Stufe 1 – Verfügbarkeit eintragen'
@@ -1597,8 +1623,10 @@ class _EventsCalendarState extends State<EventsCalendar> {
             ].whereType<String>().join(' · '),
             style: const TextStyle(fontSize: 12.5),
           ),
-            trailing: mutedByConflict ? null : const Icon(Icons.chevron_right),
-            onTap: onTap,
+            trailing: (mutedByConflict || isOverviewMuted)
+                ? null
+                : const Icon(Icons.chevron_right),
+            onTap: effectiveOnTap,
           ),
         ),
       ),
@@ -1624,30 +1652,54 @@ class _EventsCalendarState extends State<EventsCalendar> {
         _visibleMonth.year == now.year && _visibleMonth.month == now.month;
     final isCompactScreen = MediaQuery.of(context).size.width < 520;
 
+    final isTableMode =
+        _displayMode == _CalendarDisplayMode.table &&
+        widget.tableViewBuilder != null;
+
     return SizedBox.expand(
       child: GestureDetector(
         behavior: HitTestBehavior.translucent,
-        onHorizontalDragStart: (_) => _horizontalSwipeDelta = 0,
-        onHorizontalDragUpdate: (details) {
-          _horizontalSwipeDelta += details.delta.dx;
-        },
-        onHorizontalDragEnd: (details) {
-          final velocity = details.primaryVelocity ?? 0;
-          if (velocity < -220 || _horizontalSwipeDelta < -55) {
-            _nextMonth();
-          } else if (velocity > 220 || _horizontalSwipeDelta > 55) {
-            _prevMonth();
-          }
-          _horizontalSwipeDelta = 0;
-        },
-        onHorizontalDragCancel: () => _horizontalSwipeDelta = 0,
+        onHorizontalDragStart:
+            isTableMode ? null : (_) => _horizontalSwipeDelta = 0,
+        onHorizontalDragUpdate: isTableMode
+            ? null
+            : (details) {
+                _horizontalSwipeDelta += details.delta.dx;
+              },
+        onHorizontalDragEnd: isTableMode
+            ? null
+            : (details) {
+                final velocity = details.primaryVelocity ?? 0;
+                if (velocity < -220 || _horizontalSwipeDelta < -55) {
+                  _nextMonth();
+                } else if (velocity > 220 || _horizontalSwipeDelta > 55) {
+                  _prevMonth();
+                }
+                _horizontalSwipeDelta = 0;
+              },
+        onHorizontalDragCancel:
+            isTableMode ? null : () => _horizontalSwipeDelta = 0,
         child: SoftCard(
-          margin: isCompactScreen
-              ? const EdgeInsets.fromLTRB(8, 4, 8, 4)
-              : const EdgeInsets.all(10),
-          padding: isCompactScreen
-              ? const EdgeInsets.fromLTRB(8, 8, 8, 6)
-              : const EdgeInsets.all(14),
+          margin: isTableMode
+              ? EdgeInsets.fromLTRB(
+                  isCompactScreen ? 4 : 8,
+                  4,
+                  isCompactScreen ? 4 : 8,
+                  4,
+                )
+              : (isCompactScreen
+                  ? const EdgeInsets.fromLTRB(8, 4, 8, 4)
+                  : const EdgeInsets.all(10)),
+          padding: isTableMode
+              ? EdgeInsets.fromLTRB(
+                  isCompactScreen ? 4 : 8,
+                  6,
+                  isCompactScreen ? 4 : 8,
+                  4,
+                )
+              : (isCompactScreen
+                  ? const EdgeInsets.fromLTRB(8, 8, 8, 6)
+                  : const EdgeInsets.all(14)),
           radius: 20,
           child: Column(
             children: [
@@ -1655,11 +1707,19 @@ class _EventsCalendarState extends State<EventsCalendar> {
                 month: _visibleMonth,
                 isCurrentMonth: isCurrentMonth,
                 displayMode: _displayMode,
+                showTableMode: widget.tableViewBuilder != null,
                 onPrev: _prevMonth,
                 onNext: _nextMonth,
                 onToday: _jumpToToday,
                 onModeChanged: (mode) => setState(() => _displayMode = mode),
               ),
+              if (isTableMode) ...[
+                const SizedBox(height: 4),
+                const Divider(height: 1),
+                Expanded(
+                  child: widget.tableViewBuilder!(context, _visibleMonth),
+                ),
+              ] else ...[
               const SizedBox(height: 6),
               Builder(
                 builder: (context) {
@@ -2229,7 +2289,10 @@ class _EventsCalendarState extends State<EventsCalendar> {
                                                                   ),
                                                               onTap:
                                                                   widget.onEventTap ==
-                                                                          null
+                                                                              null ||
+                                                                          _isOverviewOnlyEvent(
+                                                                            we.event,
+                                                                          )
                                                                       ? null
                                                                       : () => widget
                                                                           .onEventTap!(
@@ -2449,6 +2512,7 @@ class _EventsCalendarState extends State<EventsCalendar> {
                     },
                   ),
                 ),
+              ],
               ],
             ],
           ),
@@ -2671,10 +2735,12 @@ class _EventsCalendarState extends State<EventsCalendar> {
           return _buildTandemAgendaTile(item.tandem!);
         }
         final ev = item.event!;
+        final isOverviewMuted = _isOverviewOnlyEvent(ev);
         return _buildAgendaTile(
           ev,
-          onTap:
-              widget.onEventTap == null ? null : () => widget.onEventTap!(ev),
+          onTap: (widget.onEventTap == null || isOverviewMuted)
+              ? null
+              : () => widget.onEventTap!(ev),
         );
       },
     );
@@ -2685,6 +2751,7 @@ class _Header extends StatelessWidget {
   final DateTime month;
   final bool isCurrentMonth;
   final _CalendarDisplayMode displayMode;
+  final bool showTableMode;
   final VoidCallback onPrev;
   final VoidCallback onNext;
   final VoidCallback onToday;
@@ -2694,6 +2761,7 @@ class _Header extends StatelessWidget {
     required this.month,
     required this.isCurrentMonth,
     required this.displayMode,
+    this.showTableMode = false,
     required this.onPrev,
     required this.onNext,
     required this.onToday,
@@ -2773,6 +2841,27 @@ class _Header extends StatelessWidget {
 
         return Row(
           children: [
+            if (displayMode == _CalendarDisplayMode.table) ...[
+              const SizedBox(width: 4),
+              Icon(
+                Icons.table_chart_outlined,
+                size: 18,
+                color: cs.primary,
+              ),
+              const SizedBox(width: 7),
+              Flexible(
+                child: Text(
+                  'Jahrestabelle',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: isCompact ? 14.5 : 16,
+                    letterSpacing: -0.3,
+                  ),
+                ),
+              ),
+            ] else ...[
             IconButton(
               onPressed: onPrev,
               padding: EdgeInsets.zero,
@@ -2860,6 +2949,7 @@ class _Header extends StatelessWidget {
                 ),
               ),
             ),
+            ],
             const Spacer(),
             Container(
               padding: const EdgeInsets.all(3),
@@ -2882,6 +2972,12 @@ class _Header extends StatelessWidget {
                     icon: Icons.view_agenda_outlined,
                     text: 'Agenda',
                   ),
+                  if (showTableMode)
+                    buildModeButton(
+                      mode: _CalendarDisplayMode.table,
+                      icon: Icons.table_chart_outlined,
+                      text: 'Tabelle',
+                    ),
                 ],
               ),
             ),
@@ -3222,24 +3318,30 @@ class _EventBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final stage = _effectiveStage();
+    final isOverviewMuted =
+        redactStage1 && event.isOverviewOnly && !event.isOwnBindingAssignment;
     final isApplied =
         redactStage1 &&
+        !isOverviewMuted &&
         !event.isSwapOfferFromOther &&
         event.assignmentStatus == EventUserStatusEnum.pending_flight_school &&
         !event.isOwnBindingAssignment;
     final isDirectRequest =
         redactStage1 &&
+        !isOverviewMuted &&
         !event.isSwapOfferFromOther &&
         event.assignmentStatus == EventUserStatusEnum.pending_user &&
         !event.isOwnBindingAssignment;
     final isExtendedRedacted =
         redactStage1 &&
+        !isOverviewMuted &&
         _isExtendedTeam() &&
         !event.isOwnBindingAssignment &&
         !isApplied &&
         !isDirectRequest;
     final isOpenOpp =
         redactStage1 &&
+        !isOverviewMuted &&
         !isExtendedRedacted &&
         !event.isOwnBindingAssignment &&
         stage >= 2 &&
@@ -3247,6 +3349,7 @@ class _EventBar extends StatelessWidget {
             event.assignmentStatus == EventUserStatusEnum.open);
     final isStage1 =
         redactStage1 &&
+        !isOverviewMuted &&
         !isExtendedRedacted &&
         stage == 1 &&
         !event.isOwnBindingAssignment &&
@@ -3254,6 +3357,7 @@ class _EventBar extends StatelessWidget {
         !isDirectRequest;
     final style = _EventBarStyle.from(
       event,
+      isOverviewMuted: isOverviewMuted,
       isStage1Redacted: isStage1,
       isExtendedTeamRedacted: isExtendedRedacted,
       isApplied: isApplied,
@@ -3274,6 +3378,7 @@ class _EventBar extends StatelessWidget {
     final titleText = event.displayName;
     final infoText = showFsName ? "$fsName · $titleText" : titleText;
     final hasSwap =
+        !isOverviewMuted &&
         !isStage1 &&
         !isExtendedRedacted &&
         !isApplied &&
@@ -3283,9 +3388,10 @@ class _EventBar extends StatelessWidget {
 
     final hasBorder = isApplied || isDirectRequest || isOpenOpp;
     final isCanceled = event.status == EventStatusEnum.canceled;
+    final effectiveOnTap = isOverviewMuted ? null : onTap;
 
     return Opacity(
-      opacity: isApplied ? 0.78 : 1.0,
+      opacity: isOverviewMuted ? 0.50 : (isApplied ? 0.78 : 1.0),
       child: CanceledEventDecorator(
         isCanceled: isCanceled,
         borderRadius: radius,
@@ -3308,7 +3414,7 @@ class _EventBar extends StatelessWidget {
           ),
           child: InkWell(
             borderRadius: radius,
-            onTap: onTap,
+            onTap: effectiveOnTap,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 6),
               child: Row(
@@ -3349,8 +3455,9 @@ class _EventBar extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontWeight:
-                            isApplied ? FontWeight.w600 : FontWeight.w800,
+                        fontWeight: isOverviewMuted
+                            ? FontWeight.w500
+                            : (isApplied ? FontWeight.w600 : FontWeight.w800),
                         fontSize: 11.5,
                         color: style.fg,
                         decoration:
@@ -3422,12 +3529,20 @@ class _EventBarStyle {
 
   static _EventBarStyle from(
     Event event, {
+    bool isOverviewMuted = false,
     bool isStage1Redacted = false,
     bool isExtendedTeamRedacted = false,
     bool isApplied = false,
     bool isDirectRequest = false,
     bool isOpenOpportunity = false,
   }) {
+    if (isOverviewMuted) {
+      return const _EventBarStyle(
+        Color(0xFFECEEF2),
+        Color(0xFF7B8394),
+        Color(0xFFB4BCC9),
+      );
+    }
     if (isDirectRequest) {
       return const _EventBarStyle(
         AppTheme.warningBg,

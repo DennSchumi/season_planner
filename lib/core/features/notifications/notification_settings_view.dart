@@ -253,6 +253,19 @@ class _NotificationSettingsViewState extends State<NotificationSettingsView> {
                         ),
                         Divider(height: 1, indent: 68, color: cs.outlineVariant),
                         _SwitchRow(
+                          icon: Icons.campaign_outlined,
+                          iconColor: AppTheme.successColor,
+                          iconBg: AppTheme.successBg,
+                          title: 'Event Zu- & Absagen',
+                          subtitle:
+                              'Wenn ein Event zugesagt, abgesagt oder zeitlich verschoben wird',
+                          value: p.eventStatusChanges,
+                          onChanged: (v) => _service.updatePreferences(
+                            p.copyWith(eventStatusChanges: v),
+                          ),
+                        ),
+                        Divider(height: 1, indent: 68, color: cs.outlineVariant),
+                        _SwitchRow(
                           icon: Icons.swap_horiz_rounded,
                           iconColor: AppTheme.swapColor,
                           iconBg: AppTheme.swapBg,

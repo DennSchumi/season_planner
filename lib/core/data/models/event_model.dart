@@ -41,6 +41,15 @@ class Event {
   final DateTime? previousStartTime;
   final DateTime? previousEndTime;
 
+  /// Reines Kalender-Übersichtsevent (ausgegraut & nicht anklickbar), z. B. für
+  /// Stammteam-Mitglieder bei Events ohne passende offene Stelle.
+  final bool isOverviewOnly;
+
+  /// Gesamter Event-Zeitraum, falls diese Nutzer-Zuweisung nur einen
+  /// Teilzeitraum (`assignment_start`..`assignment_end`) umfasst.
+  final DateTime? fullEventStartTime;
+  final DateTime? fullEventEndTime;
+
   Event({
     required this.id,
     this.eventDocId,
@@ -65,6 +74,9 @@ class Event {
     this.assignedUserId,
     this.previousStartTime,
     this.previousEndTime,
+    this.isOverviewOnly = false,
+    this.fullEventStartTime,
+    this.fullEventEndTime,
   });
 
   String get roleLabel => EventRoleEnum.displayLabel(role);
@@ -118,6 +130,13 @@ class Event {
       previousEndTime: json['previousEndTime'] != null
           ? DateTime.tryParse(json['previousEndTime'].toString())
           : null,
+      isOverviewOnly: json['isOverviewOnly'] == true,
+      fullEventStartTime: json['fullEventStartTime'] != null
+          ? DateTime.tryParse(json['fullEventStartTime'].toString())
+          : null,
+      fullEventEndTime: json['fullEventEndTime'] != null
+          ? DateTime.tryParse(json['fullEventEndTime'].toString())
+          : null,
     );
   }
 
@@ -148,6 +167,11 @@ class Event {
         'previousStartTime': previousStartTime!.toIso8601String(),
       if (previousEndTime != null)
         'previousEndTime': previousEndTime!.toIso8601String(),
+      if (isOverviewOnly) 'isOverviewOnly': true,
+      if (fullEventStartTime != null)
+        'fullEventStartTime': fullEventStartTime!.toIso8601String(),
+      if (fullEventEndTime != null)
+        'fullEventEndTime': fullEventEndTime!.toIso8601String(),
     };
   }
 
@@ -175,6 +199,9 @@ class Event {
     String? assignedUserId,
     DateTime? previousStartTime,
     DateTime? previousEndTime,
+    bool? isOverviewOnly,
+    DateTime? fullEventStartTime,
+    DateTime? fullEventEndTime,
   }) {
     return Event(
       id: id ?? this.id,
@@ -200,6 +227,9 @@ class Event {
       assignedUserId: assignedUserId ?? this.assignedUserId,
       previousStartTime: previousStartTime ?? this.previousStartTime,
       previousEndTime: previousEndTime ?? this.previousEndTime,
+      isOverviewOnly: isOverviewOnly ?? this.isOverviewOnly,
+      fullEventStartTime: fullEventStartTime ?? this.fullEventStartTime,
+      fullEventEndTime: fullEventEndTime ?? this.fullEventEndTime,
     );
   }
 }
@@ -215,6 +245,11 @@ class TeamMember {
   final String? swapRequestedBy;
   final String? swapRequestedByName;
 
+  /// Optionaler Teilzeitraum innerhalb eines mehrtägigen Events (nur durch Admins
+  /// setzbar, z. B. Mo–Mi Mitarbeiter X, Do–So Mitarbeiter Y). `null` = gesamtes Event.
+  final DateTime? assignmentStart;
+  final DateTime? assignmentEnd;
+
   const TeamMember({
     this.assignmentId,
     required this.userId,
@@ -225,6 +260,8 @@ class TeamMember {
     this.swapOffered = false,
     this.swapRequestedBy,
     this.swapRequestedByName,
+    this.assignmentStart,
+    this.assignmentEnd,
   });
 
   String get roleLabel => EventRoleEnum.displayLabel(role);
@@ -232,7 +269,27 @@ class TeamMember {
   bool get hasOpenSwapRequest =>
       swapOffered && (swapRequestedBy != null && swapRequestedBy!.isNotEmpty);
 
+  bool get hasCustomPeriod => assignmentStart != null && assignmentEnd != null;
+
+  DateTime effectiveStart(DateTime eventStart) => assignmentStart ?? eventStart;
+
+  DateTime effectiveEnd(DateTime eventEnd) => assignmentEnd ?? eventEnd;
+
+  String? shortPeriodLabel(DateTime eventStart, DateTime eventEnd) {
+    if (!hasCustomPeriod) return null;
+    final s = assignmentStart!;
+    final e = assignmentEnd!;
+    String fmt(DateTime d) =>
+        '${d.day.toString().padLeft(2, '0')}.${d.month.toString().padLeft(2, '0')}.';
+    if (s.year == e.year && s.month == e.month && s.day == e.day) {
+      return fmt(s);
+    }
+    return '${fmt(s)}–${fmt(e)}';
+  }
+
   factory TeamMember.fromMap(Map<String, dynamic> map) {
+    final rawStart = (map['assignment_start'] ?? map['assignmentStart'])?.toString().trim();
+    final rawEnd = (map['assignment_end'] ?? map['assignmentEnd'])?.toString().trim();
     return TeamMember(
       assignmentId: (map['\$id'] ?? map['assignmentId'])?.toString(),
       userId: (map['user_id'] ?? map['userId'] ?? '').toString(),
@@ -244,6 +301,12 @@ class TeamMember {
       swapRequestedBy: (map['swap_requested_by'] ?? map['swapRequestedBy'])?.toString(),
       swapRequestedByName:
           (map['swap_requested_by_name'] ?? map['swapRequestedByName'])?.toString(),
+      assignmentStart: (rawStart != null && rawStart.isNotEmpty)
+          ? DateTime.tryParse(rawStart)
+          : null,
+      assignmentEnd: (rawEnd != null && rawEnd.isNotEmpty)
+          ? DateTime.tryParse(rawEnd)
+          : null,
     );
   }
 
@@ -259,11 +322,16 @@ class TeamMember {
       if (swapRequestedBy != null) 'swap_requested_by': swapRequestedBy,
       if (swapRequestedByName != null)
         'swap_requested_by_name': swapRequestedByName,
+      if (assignmentStart != null)
+        'assignment_start': assignmentStart!.toIso8601String(),
+      if (assignmentEnd != null)
+        'assignment_end': assignmentEnd!.toIso8601String(),
     };
   }
 
   TeamMember copyWith({
     String? assignmentId,
+    bool clearAssignmentId = false,
     String? userId,
     String? name,
     String? avatarUrl,
@@ -273,9 +341,12 @@ class TeamMember {
     String? swapRequestedBy,
     String? swapRequestedByName,
     bool clearSwap = false,
+    DateTime? assignmentStart,
+    DateTime? assignmentEnd,
+    bool clearPeriod = false,
   }) {
     return TeamMember(
-      assignmentId: assignmentId ?? this.assignmentId,
+      assignmentId: clearAssignmentId ? null : (assignmentId ?? this.assignmentId),
       userId: userId ?? this.userId,
       name: name ?? this.name,
       avatarUrl: avatarUrl ?? this.avatarUrl,
@@ -285,6 +356,9 @@ class TeamMember {
       swapRequestedBy: clearSwap ? null : (swapRequestedBy ?? this.swapRequestedBy),
       swapRequestedByName:
           clearSwap ? null : (swapRequestedByName ?? this.swapRequestedByName),
+      assignmentStart:
+          clearPeriod ? null : (assignmentStart ?? this.assignmentStart),
+      assignmentEnd: clearPeriod ? null : (assignmentEnd ?? this.assignmentEnd),
     );
   }
 
@@ -308,7 +382,9 @@ class TeamMember {
         other.role == role &&
         other.status == status &&
         other.swapOffered == swapOffered &&
-        other.swapRequestedBy == swapRequestedBy;
+        other.swapRequestedBy == swapRequestedBy &&
+        other.assignmentStart == assignmentStart &&
+        other.assignmentEnd == assignmentEnd;
   }
 
   @override
@@ -320,5 +396,7 @@ class TeamMember {
         status,
         swapOffered,
         swapRequestedBy,
+        assignmentStart,
+        assignmentEnd,
       );
 }

@@ -215,6 +215,9 @@ class _MainUserScaffoldState extends State<MainUserScaffoldView> {
             context: context,
           ),
         );
+        unawaited(
+          NotificationService().promptSystemPermissionOnFirstOpen(context),
+        );
         unawaited(UserBadgeStateService().refreshFromUser(user));
         setState(() {
           _lastUpdated = DateTime.now();

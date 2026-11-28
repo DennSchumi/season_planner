@@ -126,7 +126,8 @@ class _HomeViewState extends State<HomeView> {
     final fsById = {for (final fs in user.flightSchools) fs.id: fs};
 
     for (final event in user.events) {
-      if (event.endTime.isBefore(now) ||
+      if (event.isOverviewOnly ||
+          event.endTime.isBefore(now) ||
           !selectedFlightSchools.contains(event.flightSchoolId)) {
         continue;
       }

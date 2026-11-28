@@ -687,6 +687,47 @@ class _EventPreviewOverlaySheetState extends State<_EventPreviewOverlaySheet> {
                       ),
                     ),
                     const SizedBox(width: 8),
+                    if (isDesktop &&
+                        !isExtendedRedacted &&
+                        !event.isOverviewOnly) ...[
+                      Material(
+                        color: cs.surface,
+                        borderRadius: BorderRadius.circular(10),
+                        clipBehavior: Clip.antiAlias,
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(10),
+                          onTap: _openFullDetails,
+                          child: Container(
+                            height: 34,
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: cs.outlineVariant),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.open_in_full_rounded,
+                                  size: 14,
+                                  color: AppTheme.primaryColor,
+                                ),
+                                const SizedBox(width: 5),
+                                Text(
+                                  'Alle Details',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color: cs.onSurface,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                    ],
                     Material(
                       color: cs.surface,
                       borderRadius: BorderRadius.circular(10),
@@ -745,7 +786,9 @@ class _EventPreviewOverlaySheetState extends State<_EventPreviewOverlaySheet> {
                     horizontal: 14,
                     vertical: 12,
                   ),
-                  onTap: _openFullDetails,
+                  onTap: (isExtendedRedacted || event.isOverviewOnly)
+                      ? null
+                      : _openFullDetails,
                   child: Row(
                     children: [
                       const Icon(
@@ -755,13 +798,31 @@ class _EventPreviewOverlaySheetState extends State<_EventPreviewOverlaySheet> {
                       ),
                       const SizedBox(width: 11),
                       Expanded(
-                        child: Text(
-                          _formatDateRange(event.startTime, event.endTime),
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                            color: cs.onSurface,
-                          ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              _formatDateRange(event.startTime, event.endTime),
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                                color: cs.onSurface,
+                              ),
+                            ),
+                            if (event.fullEventStartTime != null &&
+                                event.fullEventEndTime != null)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 2),
+                                child: Text(
+                                  'Gesamtes Event: ${_formatDateRange(event.fullEventStartTime!, event.fullEventEndTime!)}',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    color: cs.onSurfaceVariant,
+                                  ),
+                                ),
+                              ),
+                          ],
                         ),
                       ),
                     ],
@@ -776,7 +837,9 @@ class _EventPreviewOverlaySheetState extends State<_EventPreviewOverlaySheet> {
                       horizontal: 14,
                       vertical: 12,
                     ),
-                    onTap: _openFullDetails,
+                    onTap: (isExtendedRedacted || event.isOverviewOnly)
+                        ? null
+                        : _openFullDetails,
                     child: Row(
                       children: [
                         Icon(

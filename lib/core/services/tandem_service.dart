@@ -360,10 +360,14 @@ class TandemService {
           if (tm.isSlot) return false;
           if (!matchesUser(tm.userId)) return false;
           final st = tm.statusEnum;
-          return st == EventUserStatusEnum.accepted_flight_school ||
+          final active = st == EventUserStatusEnum.accepted_flight_school ||
               st == EventUserStatusEnum.accepted_user ||
               st == EventUserStatusEnum.pending_user ||
               st == EventUserStatusEnum.user_requests_change;
+          if (!active) return false;
+          final tmStart = tm.effectiveStart(ev.startTime);
+          final tmEnd = tm.effectiveEnd(ev.endTime);
+          return reqStart.isBefore(tmEnd) && tmStart.isBefore(reqEnd);
         });
         if (assigned) {
           return 'Bereits in Event „${ev.displayName}“ verplant';
@@ -489,9 +493,14 @@ class TandemService {
         if (tm.isSlot) return false;
         if (!matchesUser(tm.userId)) return false;
         final st = tm.statusEnum;
-        return st != EventUserStatusEnum.denied_user &&
-            st != EventUserStatusEnum.denied_flight_school &&
-            st != EventUserStatusEnum.open;
+        if (st == EventUserStatusEnum.denied_user ||
+            st == EventUserStatusEnum.denied_flight_school ||
+            st == EventUserStatusEnum.open) {
+          return false;
+        }
+        final tmStart = tm.effectiveStart(ev.startTime);
+        final tmEnd = tm.effectiveEnd(ev.endTime);
+        return startTime.isBefore(tmEnd) && tmStart.isBefore(endTime);
       });
       if (booked) {
         conflicts.add('Event „${ev.displayName}“');
