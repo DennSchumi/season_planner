@@ -915,7 +915,10 @@ class NotificationService extends ChangeNotifier {
 
     // 4) Event-bezogene Admin-Aufgaben
     for (final ev in fs.events) {
-      if (ev.status == EventStatusEnum.canceled || ev.endTime.isBefore(now)) {
+      if (ev.status == EventStatusEnum.canceled ||
+          ev.status == EventStatusEnum.draft ||
+          fs.effectiveStageFor(ev) == 0 ||
+          ev.endTime.isBefore(now)) {
         continue;
       }
 

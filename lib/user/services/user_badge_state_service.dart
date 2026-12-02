@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
+import 'package:season_planner/core/data/enums/event_role_enum.dart';
 import 'package:season_planner/core/data/enums/event_status_enum.dart';
 import 'package:season_planner/core/data/enums/event_user_status_enum.dart';
 import 'package:season_planner/core/data/enums/membership_status_enum.dart';
@@ -478,7 +479,8 @@ class UserBadgeStateService extends ChangeNotifier {
             importantIds.add('checklist:${ev.id}');
           }
         }
-        if (fs.userRequiresTimesheet) {
+        if (fs.userRequiresTimesheet &&
+            !EventRoleEnum.isTeamEventRole(ev.role)) {
           final ts = timesheetsByAssignment[ev.id];
           if (ts == null || !ts.isSubmitted) {
             importantIds.add('timesheet:${ev.id}');

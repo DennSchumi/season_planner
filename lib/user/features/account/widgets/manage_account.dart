@@ -2,6 +2,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:season_planner/core/theme.dart';
+import 'package:season_planner/core/widgets/change_password_dialog.dart';
 import 'package:season_planner/core/widgets/user_avatar.dart';
 import 'package:season_planner/user/services/database_service.dart';
 import 'package:season_planner/user/user_provider.dart';
@@ -667,6 +668,20 @@ class _ManageAccountViewState extends State<ManageAccountView> {
                       ),
                     ),
                     onChanged: (_) => setState(() {}),
+                  ),
+                  const SizedBox(height: 12),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: OutlinedButton.icon(
+                      onPressed: _busy
+                          ? null
+                          : () => showChangePasswordDialog(
+                                context: context,
+                                userEmail: user.mail,
+                              ),
+                      icon: const Icon(Icons.lock_reset_outlined, size: 18),
+                      label: const Text('Passwort ändern'),
+                    ),
                   ),
 
                   const SizedBox(height: 20),

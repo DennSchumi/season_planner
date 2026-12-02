@@ -181,6 +181,7 @@ export default async ({ req, res, log, error }) => {
     const isStatusNotify = status === 'provisional' || status === 'canceled';
     const isRescheduled =
       status !== 'canceled' &&
+      status !== 'draft' &&
       Boolean(prevStartIso) &&
       Boolean(prevEndIso) &&
       (prevStartIso !== startIso || prevEndIso !== endIso);

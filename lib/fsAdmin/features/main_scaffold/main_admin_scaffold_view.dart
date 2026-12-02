@@ -79,6 +79,15 @@ class _MainAdminScaffoldState extends State<MainAdminScaffoldView> {
       ),
     ),
     SubscriptionGate(
+      title: 'Kalender',
+      featureName: 'Flugschul-Kalender',
+      child: CalenderViewFlightSchool(
+        isLoading: isLoading,
+        hasConnection: hasConnection,
+        lastUpdated: lastUpdated,
+      ),
+    ),
+    SubscriptionGate(
       title: 'Events verwalten',
       featureName: 'Event-Verwaltung',
       child: ManageEventsView(
@@ -91,15 +100,6 @@ class _MainAdminScaffoldState extends State<MainAdminScaffoldView> {
       title: 'Personal verwalten',
       featureName: 'Personalverwaltung',
       child: ManagePersonalView(
-        isLoading: isLoading,
-        hasConnection: hasConnection,
-        lastUpdated: lastUpdated,
-      ),
-    ),
-    SubscriptionGate(
-      title: 'Kalender',
-      featureName: 'Flugschul-Kalender',
-      child: CalenderViewFlightSchool(
         isLoading: isLoading,
         hasConnection: hasConnection,
         lastUpdated: lastUpdated,
@@ -127,7 +127,10 @@ class _MainAdminScaffoldState extends State<MainAdminScaffoldView> {
     }
 
     for (final ev in fs.events) {
-      if (ev.status == EventStatusEnum.canceled || ev.endTime.isBefore(now)) {
+      if (ev.status == EventStatusEnum.canceled ||
+          ev.status == EventStatusEnum.draft ||
+          fs.effectiveStageFor(ev) == 0 ||
+          ev.endTime.isBefore(now)) {
         continue;
       }
       bool hasOpenSlot = false;
@@ -357,14 +360,14 @@ class _MainAdminScaffoldState extends State<MainAdminScaffoldView> {
         label: 'Übersicht',
         badgeCount: totalTodoCount,
       ),
+      const ModernNavItem(
+        icon: Icons.calendar_today_outlined,
+        label: 'Kalender',
+      ),
       const ModernNavItem(icon: Icons.event_note_outlined, label: 'Events'),
       const ModernNavItem(
         icon: Icons.people_outline_rounded,
         label: 'Personal',
-      ),
-      const ModernNavItem(
-        icon: Icons.calendar_today_outlined,
-        label: 'Kalender',
       ),
       const ModernNavItem(icon: Icons.school_outlined, label: 'Flugschule'),
     ];

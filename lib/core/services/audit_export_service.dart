@@ -104,12 +104,17 @@ class AuditExportService {
     final counts = <String, int>{};
 
     for (final ev in fs.events) {
-      if (ev.status == EventStatusEnum.canceled) continue;
+      if (ev.status == EventStatusEnum.canceled ||
+          ev.status == EventStatusEnum.draft ||
+          fs.effectiveStageFor(ev) == 0) {
+        continue;
+      }
       final inYear = ev.startTime.year == year || ev.endTime.year == year;
       if (!inYear) continue;
 
       for (final tm in ev.team) {
-        if (tm.isSlot) continue;
+        if (!tm.hasAccount) continue;
+        if (EventRoleEnum.isTeamEventRole(tm.role)) continue;
         final st = tm.statusEnum;
         final confirmed = st == EventUserStatusEnum.accepted_user ||
             st == EventUserStatusEnum.accepted_flight_school;

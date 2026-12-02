@@ -380,6 +380,7 @@ class _ManageEventsViewState extends State<ManageEventsView> {
                     child: Row(
                       children: visiblePeriods.map((p) {
                         final color = switch (p.stage) {
+                          PlanningStage.draft => const Color(0xFF475569),
                           PlanningStage.availability => AppTheme.stage1Color,
                           PlanningStage.application => AppTheme.infoColor,
                           PlanningStage.production => AppTheme.successColor,
@@ -770,11 +771,11 @@ class _ManageEventsViewState extends State<ManageEventsView> {
                                             WrapCrossAlignment.center,
                                         children: [
                                           ...e.team.take(6).map((tm) {
-                                            final member = tm.isSlot
-                                                ? null
-                                                : flightSchool
+                                            final member = tm.hasAccount
+                                                ? flightSchool
                                                     .findMemberByAnyId(
-                                                        tm.userId);
+                                                        tm.userId)
+                                                : null;
                                             final avatarUrl =
                                                 tm.avatarUrl.isNotEmpty
                                                     ? tm.avatarUrl
@@ -787,7 +788,7 @@ class _ManageEventsViewState extends State<ManageEventsView> {
                                                         'Teammitglied'));
                                             return Tooltip(
                                               message:
-                                                  '$displayName · ${tm.roleLabel}',
+                                                  '$displayName${tm.isGuest ? ' (ohne Account)' : ''} · ${tm.roleLabel}',
                                               child: UserAvatar(
                                                 avatarUrl: avatarUrl,
                                                 name: tm.isSlot

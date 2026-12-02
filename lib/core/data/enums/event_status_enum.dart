@@ -1,4 +1,5 @@
 enum EventStatusEnum {
+  draft('Entwurf'),
   scheduled('Geplant'),
   provisional('Zugesagt'),
   canceled('Abgesagt'),
@@ -7,6 +8,8 @@ enum EventStatusEnum {
   final String label;
 
   const EventStatusEnum(this.label);
+
+  bool get isDraft => this == EventStatusEnum.draft;
 
   static EventStatusEnum parse(dynamic raw) {
     final s = (raw ?? 'scheduled').toString();

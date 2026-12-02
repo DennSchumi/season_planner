@@ -28,6 +28,7 @@ import 'package:season_planner/fsAdmin/features/manage_tandem/manage_tandem_view
 import 'package:season_planner/fsAdmin/features/manage_timesheets/manage_timesheets_view.dart';
 import 'package:season_planner/fsAdmin/features/widgets/admin_event_preview_sheet.dart';
 import 'package:season_planner/fsAdmin/features/widgets/event_upsert_view.dart';
+import 'package:season_planner/fsAdmin/features/widgets/link_guest_assignments_dialog.dart';
 import 'package:season_planner/fsAdmin/flight_school_provider.dart';
 import 'package:season_planner/fsAdmin/services/flight_school_service.dart';
 import 'package:season_planner/user/services/database_service.dart';
@@ -154,6 +155,8 @@ class _AdminHomeViewState extends State<AdminHomeView> {
         (ev) =>
             ev.status != EventStatusEnum.done &&
             ev.status != EventStatusEnum.canceled &&
+            ev.status != EventStatusEnum.draft &&
+            fs.effectiveStageFor(ev) > 0 &&
             ev.endTime.isBefore(now),
       );
       final checkKey = '${fs.id}_${fs.events.length}_${completions.length}_${timesheets.length}';
@@ -217,7 +220,10 @@ class _AdminHomeViewState extends State<AdminHomeView> {
     final now = DateTime.now();
     final list = <({Event event, TeamMember tm})>[];
     for (final ev in fs.events) {
-      if (ev.status == EventStatusEnum.canceled || ev.endTime.isBefore(now)) {
+      if (ev.status == EventStatusEnum.canceled ||
+          ev.status == EventStatusEnum.draft ||
+          fs.effectiveStageFor(ev) == 0 ||
+          ev.endTime.isBefore(now)) {
         continue;
       }
       for (final tm in ev.team) {
@@ -237,7 +243,10 @@ class _AdminHomeViewState extends State<AdminHomeView> {
     final now = DateTime.now();
     final list = <({Event event, TeamMember tm})>[];
     for (final ev in fs.events) {
-      if (ev.status == EventStatusEnum.canceled || ev.endTime.isBefore(now)) {
+      if (ev.status == EventStatusEnum.canceled ||
+          ev.status == EventStatusEnum.draft ||
+          fs.effectiveStageFor(ev) == 0 ||
+          ev.endTime.isBefore(now)) {
         continue;
       }
       for (final tm in ev.team) {
@@ -257,7 +266,10 @@ class _AdminHomeViewState extends State<AdminHomeView> {
     final now = DateTime.now();
     final list = <({Event event, TeamMember tm})>[];
     for (final ev in fs.events) {
-      if (ev.status == EventStatusEnum.canceled || ev.endTime.isBefore(now)) {
+      if (ev.status == EventStatusEnum.canceled ||
+          ev.status == EventStatusEnum.draft ||
+          fs.effectiveStageFor(ev) == 0 ||
+          ev.endTime.isBefore(now)) {
         continue;
       }
       for (final tm in ev.team) {
@@ -276,7 +288,10 @@ class _AdminHomeViewState extends State<AdminHomeView> {
     final now = DateTime.now();
     final list = <({Event event, TeamMember tm})>[];
     for (final ev in fs.events) {
-      if (ev.status == EventStatusEnum.canceled || ev.endTime.isBefore(now)) {
+      if (ev.status == EventStatusEnum.canceled ||
+          ev.status == EventStatusEnum.draft ||
+          fs.effectiveStageFor(ev) == 0 ||
+          ev.endTime.isBefore(now)) {
         continue;
       }
       for (final tm in ev.team) {
@@ -313,6 +328,8 @@ class _AdminHomeViewState extends State<AdminHomeView> {
     final list = <({Event event, List<TeamMember> openSlots})>[];
     for (final ev in fs.events) {
       if (ev.status == EventStatusEnum.canceled ||
+          ev.status == EventStatusEnum.draft ||
+          fs.effectiveStageFor(ev) == 0 ||
           ev.endTime.isBefore(now) ||
           ev.startTime.isAfter(horizon)) {
         continue;
@@ -349,13 +366,18 @@ class _AdminHomeViewState extends State<AdminHomeView> {
 
     final list = <({Event event, TeamMember tm})>[];
     for (final ev in fs.events) {
-      if (ev.status == EventStatusEnum.canceled) continue;
+      if (ev.status == EventStatusEnum.canceled ||
+          ev.status == EventStatusEnum.draft ||
+          fs.effectiveStageFor(ev) == 0) {
+        continue;
+      }
       if (!ev.endTime.isBefore(graceCutoff) || ev.endTime.isBefore(cutoff)) {
         continue;
       }
 
       for (final tm in ev.team) {
-        if (tm.isSlot) continue;
+        if (!tm.hasAccount) continue;
+        if (EventRoleEnum.isTeamEventRole(tm.role)) continue;
         final st = tm.statusEnum;
         final isBinding = st == EventUserStatusEnum.accepted_flight_school ||
             st == EventUserStatusEnum.accepted_user ||
@@ -401,13 +423,18 @@ class _AdminHomeViewState extends State<AdminHomeView> {
 
     final list = <({Event event, TeamMember tm})>[];
     for (final ev in fs.events) {
-      if (ev.status == EventStatusEnum.canceled) continue;
+      if (ev.status == EventStatusEnum.canceled ||
+          ev.status == EventStatusEnum.draft ||
+          fs.effectiveStageFor(ev) == 0) {
+        continue;
+      }
       if (!ev.endTime.isBefore(graceCutoff) || ev.endTime.isBefore(cutoff)) {
         continue;
       }
 
       for (final tm in ev.team) {
-        if (tm.isSlot) continue;
+        if (!tm.hasAccount) continue;
+        if (EventRoleEnum.isTeamEventRole(tm.role)) continue;
         final st = tm.statusEnum;
         final isBinding = st == EventUserStatusEnum.accepted_flight_school ||
             st == EventUserStatusEnum.accepted_user ||
@@ -513,12 +540,30 @@ class _AdminHomeViewState extends State<AdminHomeView> {
       if (!mounted) return;
       await _refreshAll();
       if (!mounted) return;
+      var linkedCount = 0;
+      if (ok && approve) {
+        final freshFs = context.read<FlightSchoolProvider>().flightSchool ?? fs;
+        final linkedMember = freshFs.findMemberByAnyId(req.id) ?? req;
+        setState(() => _busy = false);
+        linkedCount = await checkAndLinkGuestAssignmentsForMember(
+          context: context,
+          flightSchool: freshFs,
+          member: linkedMember,
+        );
+        if (linkedCount > 0 && mounted) {
+          await _refreshAll();
+        }
+      }
+      if (!mounted) return;
+      final suffix = linkedCount > 0
+          ? ' · $linkedCount Stelle${linkedCount == 1 ? '' : 'n'} zugeordnet'
+          : '';
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
             ok
                 ? (approve
-                    ? '„${req.displayName}“ ins Team aufgenommen.'
+                    ? '„${req.displayName}“ ins Team aufgenommen$suffix.'
                     : 'Beitrittsanfrage von „${req.displayName}“ abgelehnt.')
                 : 'Aktion fehlgeschlagen.',
           ),
@@ -968,7 +1013,10 @@ class _AdminHomeViewState extends State<AdminHomeView> {
     final upcomingEvents = fs.events
         .where(
           (e) =>
-              e.status != EventStatusEnum.canceled && !e.endTime.isBefore(now),
+              e.status != EventStatusEnum.canceled &&
+              e.status != EventStatusEnum.draft &&
+              fs.effectiveStageFor(e) > 0 &&
+              !e.endTime.isBefore(now),
         )
         .toList()
       ..sort((a, b) => a.startTime.compareTo(b.startTime));
@@ -1201,7 +1249,7 @@ class _AdminHomeViewState extends State<AdminHomeView> {
                           count: joinRequests.length,
                           actionLabel: 'Personal',
                           onAction: widget.onSelectTab != null
-                              ? () => widget.onSelectTab!(2)
+                              ? () => widget.onSelectTab!(3)
                               : null,
                         ),
                         ...joinRequests.map(
@@ -1743,7 +1791,7 @@ class _AdminHomeViewState extends State<AdminHomeView> {
                             nextEvents.isEmpty ? 'Alle Events' : null,
                         onAction: nextEvents.isEmpty &&
                                 widget.onSelectTab != null
-                            ? () => widget.onSelectTab!(1)
+                            ? () => widget.onSelectTab!(2)
                             : null,
                       ),
                       ...runningEvents.map(
@@ -1766,7 +1814,7 @@ class _AdminHomeViewState extends State<AdminHomeView> {
                         count: nextEvents.length,
                         actionLabel: 'Alle Events',
                         onAction: widget.onSelectTab != null
-                            ? () => widget.onSelectTab!(1)
+                            ? () => widget.onSelectTab!(2)
                             : null,
                       ),
                       ...nextEvents.map(
@@ -1898,7 +1946,7 @@ class _AdminHomeViewState extends State<AdminHomeView> {
                 value: '$unfilledJobs90Days',
                 label: 'Unbesetzt (90 Tage)',
                 onTap: widget.onSelectTab != null
-                    ? () => widget.onSelectTab!(1)
+                    ? () => widget.onSelectTab!(2)
                     : null,
               ),
             ),

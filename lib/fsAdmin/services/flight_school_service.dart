@@ -2,6 +2,7 @@ import 'dart:math';
 import 'dart:typed_data';
 import 'package:appwrite/appwrite.dart';
 import 'package:flutter/cupertino.dart';
+import 'package:season_planner/core/data/enums/event_role_enum.dart';
 import 'package:season_planner/core/data/enums/event_status_enum.dart';
 import 'package:season_planner/core/data/enums/event_user_status_enum.dart';
 import 'package:season_planner/core/data/enums/membership_status_enum.dart';
@@ -569,9 +570,9 @@ class FlightSchoolService {
 
             final teamMembers = teamMaps.map((data) {
               final tm = TeamMember.fromMap(data);
-              return tm.isSlot
-                  ? tm
-                  : tm.copyWith(avatarUrl: avatarForUser(tm.userId));
+              return tm.hasAccount
+                  ? tm.copyWith(avatarUrl: avatarForUser(tm.userId))
+                  : tm;
             }).toList();
 
             final firstAssignment = teamMaps.isNotEmpty ? teamMaps.first : null;
@@ -728,6 +729,270 @@ class FlightSchoolService {
       debugPrint('decideEventApplication error: $e');
       return false;
     }
+  }
+
+  /// Normalisiert Namen für flexibles Matching (Kleinbuchstaben, Trennung an Leerzeichen/Bindestrich/Punkt).
+  static List<String> _nameTokens(String raw) {
+    final cleaned = raw
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9äöüß]+'), ' ')
+        .trim();
+    if (cleaned.isEmpty) return const [];
+    return cleaned.split(RegExp(r'\s+')).where((t) => t.isNotEmpty).toList();
+  }
+
+  /// Flexibler Namensabgleich zwischen einem Platzhalter-Namen im Dienstplan
+  /// (z. B. „Max“, „Max M.“, „Mustermann“) und einem Account-Namen (z. B. „Max Mustermann“).
+  static bool matchesGuestName(String guestName, String memberName) {
+    final gFull = guestName.trim().toLowerCase();
+    final mFull = memberName.trim().toLowerCase();
+    if (gFull.isEmpty || mFull.isEmpty) return false;
+    if (gFull == mFull) return true;
+
+    final gTokens = _nameTokens(guestName);
+    final mTokens = _nameTokens(memberName);
+    if (gTokens.isEmpty || mTokens.isEmpty) return false;
+
+    // 1) Mindestens ein relevanter Namensbestandteil (>= 2 Zeichen) stimmt exakt überein
+    for (final gt in gTokens) {
+      if (gt.length < 2) continue;
+      if (mTokens.contains(gt)) return true;
+    }
+
+    // 2) Abgekürzter Nachname z. B. "Max M." ↔ "Max Mustermann" (über 1) schon abgedeckt)
+    //    oder Vorname als eindeutiges Präfix (>= 3 Zeichen), z. B. "Alex" ↔ "Alexander"
+    for (final gt in gTokens) {
+      if (gt.length < 3) continue;
+      for (final mt in mTokens) {
+        if (mt.length < 3) continue;
+        if (mt.startsWith(gt) || gt.startsWith(mt)) return true;
+      }
+    }
+
+    return false;
+  }
+
+  /// Sammelt alle bereits verwendeten Platzhalter-Namen (ohne Account) aus den Events
+  /// für die 1-Klick-Schnellauswahl im Personalzuordnungsdialog.
+  static List<String> collectUsedGuestNames(List<Event> events) {
+    final seenLower = <String>{};
+    final names = <String>[];
+    for (final ev in events) {
+      for (final tm in ev.team) {
+        if (!tm.isGuest) continue;
+        final trimmed = tm.name.trim();
+        if (trimmed.isEmpty) continue;
+        final key = trimmed.toLowerCase();
+        if (seenLower.add(key)) {
+          names.add(trimmed);
+        }
+      }
+    }
+    names.sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    return names;
+  }
+
+  /// Durchsucht alle Events der Flugschule (vergangene & zukünftige) nach
+  /// Platzhalter-Stellen ohne Account, deren Name zu [memberName] passt.
+  Future<List<GuestAssignmentMatch>> findMatchingGuestAssignments({
+    required FlightSchoolModelFlightSchoolView flightSchool,
+    required String memberName,
+  }) async {
+    if (memberName.trim().isEmpty) return const [];
+
+    List<Event> allEvents;
+    try {
+      allEvents = await _fetchEvents(
+        flightSchoolId: flightSchool.id,
+        databaseId: flightSchool.databaseId,
+        eventsCollectionId: flightSchool.eventsCollectionId,
+        teamAssignmentsId: flightSchool.teamAssignmentsEventsCollectionId,
+        planningPeriods: flightSchool.planningPeriods,
+        members: flightSchool.members,
+        includeArchive: true,
+      );
+    } catch (e) {
+      debugPrint('findMatchingGuestAssignments fallback to cached events: $e');
+      allEvents = flightSchool.events;
+    }
+
+    final now = DateTime.now();
+    final matches = <GuestAssignmentMatch>[];
+    for (final ev in allEvents) {
+      for (final tm in ev.team) {
+        if (!tm.isGuest) continue;
+        final aid = tm.assignmentId;
+        if (aid == null || aid.isEmpty) continue;
+        if (!matchesGuestName(tm.name, memberName)) continue;
+
+        final effEnd = tm.effectiveEnd(ev.endTime);
+        final isPast = effEnd.isBefore(now);
+        matches.add(
+          GuestAssignmentMatch(
+            event: ev,
+            member: tm,
+            assignmentId: aid,
+            isPast: isPast,
+          ),
+        );
+      }
+    }
+
+    // Zukünftige Events chronologisch zuerst, danach vergangene absteigend
+    matches.sort((a, b) {
+      if (a.isPast != b.isPast) return a.isPast ? 1 : -1;
+      final aStart = a.member.effectiveStart(a.event.startTime);
+      final bStart = b.member.effectiveStart(b.event.startTime);
+      return a.isPast ? bStart.compareTo(aStart) : aStart.compareTo(bStart);
+    });
+    return matches;
+  }
+
+  /// Ermittelt aus ausgewählten Platzhalter-Stellen alle betroffenen
+  /// Arbeitsrollen sowie alle damit verknüpften Pflicht-Qualifikationen.
+  static ({
+    List<String> roles,
+    List<String> qualificationIds,
+    List<String> qualificationNames,
+  }) collectRolesAndQualificationsForMatches({
+    required FlightSchoolModelFlightSchoolView flightSchool,
+    required List<GuestAssignmentMatch> matches,
+  }) {
+    final validQualIds = {for (final q in flightSchool.qualifications) q.id};
+    final roleSet = <String>{};
+    final roleLowerSeen = <String>{};
+    final qualIdSet = <String>{};
+
+    for (final match in matches) {
+      final rawRole = match.member.role.trim();
+      final label = match.member.roleLabel.trim();
+      final normRaw = rawRole.toLowerCase();
+      final normLabel = label.toLowerCase();
+
+      TeamRole? matchedTeamRole;
+      for (final tr in flightSchool.teamRoles) {
+        final trNorm = tr.name.trim().toLowerCase();
+        final trLabelNorm =
+            EventRoleEnum.displayLabel(tr.name).trim().toLowerCase();
+        if (trNorm == normRaw ||
+            trNorm == normLabel ||
+            trLabelNorm == normLabel) {
+          matchedTeamRole = tr;
+          break;
+        }
+      }
+
+      final canonicalRoleName =
+          matchedTeamRole != null ? matchedTeamRole.name.trim() : label;
+      if (canonicalRoleName.isNotEmpty &&
+          roleLowerSeen.add(canonicalRoleName.toLowerCase())) {
+        roleSet.add(canonicalRoleName);
+      }
+
+      if (matchedTeamRole != null) {
+        for (final qId in matchedTeamRole.requiredQualificationIds) {
+          if (validQualIds.contains(qId)) {
+            qualIdSet.add(qId);
+          }
+        }
+      }
+    }
+
+    final roles = roleSet.toList();
+    final qualIds = qualIdSet.toList();
+    final qualNames = qualIds.map(flightSchool.qualificationName).toList();
+    return (
+      roles: roles,
+      qualificationIds: qualIds,
+      qualificationNames: qualNames,
+    );
+  }
+
+  /// Verknüpft ausgewählte Platzhalter-Stellen mit dem echten Benutzerkonto
+  /// (`user_id`, `name`, `status`) und weist dem Mitglied optional automatisch
+  /// die zugehörigen Arbeitsrollen sowie deren verknüpfte Qualifikationen zu.
+  Future<int> linkGuestAssignmentsToMember({
+    required FlightSchoolModelFlightSchoolView flightSchool,
+    required List<GuestAssignmentMatch> matches,
+    required String userId,
+    required String memberName,
+    required EventUserStatusEnum targetStatus,
+    UserSummary? member,
+    bool autoAssignRolesAndQualifications = true,
+  }) async {
+    if (matches.isEmpty || userId.trim().isEmpty) return 0;
+    await _assertSubscriptionActive(flightSchool.id);
+
+    var updatedCount = 0;
+    for (final match in matches) {
+      await tablesDB.updateRow(
+        databaseId: flightSchool.databaseId,
+        tableId: flightSchool.teamAssignmentsEventsCollectionId,
+        rowId: match.assignmentId,
+        data: {
+          'user_id': userId.trim(),
+          'name': memberName.trim(),
+          'status': targetStatus.name,
+          'swap_offered': false,
+        },
+      );
+      updatedCount++;
+    }
+
+    if (autoAssignRolesAndQualifications &&
+        updatedCount > 0 &&
+        member != null &&
+        member.membershipId.trim().isNotEmpty) {
+      final derived = collectRolesAndQualificationsForMatches(
+        flightSchool: flightSchool,
+        matches: matches,
+      );
+
+      final mergedRoles = <String>[...member.roles];
+      final existingRolesLower =
+          mergedRoles.map((r) => EventRoleEnum.displayLabel(r).trim().toLowerCase()).toSet();
+      var addedRoles = false;
+      for (final r in derived.roles) {
+        final key = EventRoleEnum.displayLabel(r).trim().toLowerCase();
+        if (existingRolesLower.add(key)) {
+          mergedRoles.add(r);
+          addedRoles = true;
+        }
+      }
+
+      final mergedQualIds = <String>{...member.qualificationIds};
+      final prevQualCount = mergedQualIds.length;
+      mergedQualIds.addAll(derived.qualificationIds);
+      final addedQuals = mergedQualIds.length > prevQualCount;
+
+      if (addedRoles || addedQuals) {
+        final remainingRequests = member.requestedQualificationIds
+            .where((id) => !mergedQualIds.contains(id))
+            .toList();
+        final qualLabelStr = mergedQualIds.isEmpty
+            ? 'keine'
+            : mergedQualIds.map(flightSchool.qualificationName).join(', ');
+        await updateMemberRolesAndQualifications(
+          member.membershipId,
+          roles: mergedRoles,
+          qualificationIds: mergedQualIds.toList(),
+          remainingRequestedQualificationIds: remainingRequests,
+          flightSchoolId: flightSchool.id,
+          memberName: memberName.trim(),
+          qualificationLabels: qualLabelStr,
+        );
+      }
+    }
+
+    if (updatedCount > 0) {
+      await AuditLogService().log(
+        flightSchoolId: flightSchool.id,
+        action: 'Platzhalter-Stellen verknüpft',
+        details:
+            '$updatedCount Stelle${updatedCount == 1 ? '' : 'n'} mit „$memberName“ verknüpft (${targetStatus == EventUserStatusEnum.pending_user ? 'Anfrage' : 'Fest eingeteilt'})',
+      );
+    }
+    return updatedCount;
   }
 
   Future<bool> removeMemberOfFlightSchool(
@@ -965,4 +1230,20 @@ class FlightSchoolService {
 
     return '${cfg.icsFeedBaseUrl}/?type=school&id=${Uri.encodeQueryComponent(flightSchoolId)}&token=$token';
   }
+}
+
+/// Treffer einer Platzhalter-Stelle (ohne Account), die beim Bestätigen einer
+/// Beitrittsanfrage dem neuen Account zugeordnet werden kann.
+class GuestAssignmentMatch {
+  final Event event;
+  final TeamMember member;
+  final String assignmentId;
+  final bool isPast;
+
+  const GuestAssignmentMatch({
+    required this.event,
+    required this.member,
+    required this.assignmentId,
+    required this.isPast,
+  });
 }

@@ -531,18 +531,38 @@ class _ManagePlanningPeriodsViewState extends State<ManagePlanningPeriodsView> {
                                     ),
                                     const SizedBox(height: 10),
                                     SegmentedButton<PlanningStage>(
+                                      showSelectedIcon: false,
+                                      style: const ButtonStyle(
+                                        visualDensity: VisualDensity.compact,
+                                      ),
                                       segments: const [
                                         ButtonSegment(
+                                          value: PlanningStage.draft,
+                                          label: Text(
+                                            '0: Entw.',
+                                            style: TextStyle(fontSize: 12),
+                                          ),
+                                        ),
+                                        ButtonSegment(
                                           value: PlanningStage.availability,
-                                          label: Text('1: Verfügb.'),
+                                          label: Text(
+                                            '1: Verf.',
+                                            style: TextStyle(fontSize: 12),
+                                          ),
                                         ),
                                         ButtonSegment(
                                           value: PlanningStage.application,
-                                          label: Text('2: Bewerb.'),
+                                          label: Text(
+                                            '2: Bew.',
+                                            style: TextStyle(fontSize: 12),
+                                          ),
                                         ),
                                         ButtonSegment(
                                           value: PlanningStage.production,
-                                          label: Text('3: Prod.'),
+                                          label: Text(
+                                            '3: Prod.',
+                                            style: TextStyle(fontSize: 12),
+                                          ),
                                         ),
                                       ],
                                       selected: {p.stage},
@@ -555,6 +575,8 @@ class _ManagePlanningPeriodsViewState extends State<ManagePlanningPeriodsView> {
                                     const SizedBox(height: 8),
                                     Text(
                                       switch (p.stage) {
+                                        PlanningStage.draft =>
+                                          'Nur für Admins sichtbar – für die grobe Saisonplanung (Events anlegen & verschieben). Für das Team sind alle Events in diesem Zeitraum komplett unsichtbar.',
                                         PlanningStage.availability =>
                                           'Team sieht geplante Events & Zeiträume und trägt Verfügbarkeit / Abwesenheit ein (keine Rollen- oder Teameinsicht). Bindende Admin-Zuweisungen bleiben aktiv.',
                                         PlanningStage.application =>

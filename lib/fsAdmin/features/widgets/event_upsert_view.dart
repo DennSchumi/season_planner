@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import 'package:season_planner/core/data/enums/event_role_enum.dart';
 import 'package:season_planner/core/data/enums/event_status_enum.dart';
 import 'package:season_planner/core/data/enums/event_user_status_enum.dart';
+import 'package:season_planner/core/data/enums/team_tier_enum.dart';
 import 'package:season_planner/core/data/models/event_model.dart';
 import 'package:season_planner/core/data/models/event_template_model.dart';
 import 'package:season_planner/core/data/models/planning_period_model.dart';
@@ -159,8 +160,7 @@ class _EventUpsertViewState extends State<EventUpsertView> {
       _team = [];
     }
 
-    _persistedTeamKeys =
-        isEdit ? _team.map(_teamKey).toSet() : <String>{};
+    _persistedTeamKeys = isEdit ? _team.map(_teamKey).toSet() : <String>{};
 
     // Ausgangszustand für Dirty-Check sichern
     _origName = _nameCtrl.text;
@@ -389,8 +389,8 @@ class _EventUpsertViewState extends State<EventUpsertView> {
                               ),
                               child: ListTile(
                                 leading: CircleAvatar(
-                                  backgroundColor:
-                                      cs.primaryContainer.withValues(alpha: 0.7),
+                                  backgroundColor: cs.primaryContainer
+                                      .withValues(alpha: 0.7),
                                   child: Icon(
                                     Icons.bookmarks_outlined,
                                     color: cs.primary,
@@ -457,9 +457,7 @@ class _EventUpsertViewState extends State<EventUpsertView> {
     final list = await RoleDocumentService().listCompletionsForEvent(eventId);
     if (!mounted) return;
     setState(() {
-      _completionsByAssignmentId = {
-        for (final c in list) c.assignmentId: c,
-      };
+      _completionsByAssignmentId = {for (final c in list) c.assignmentId: c};
     });
   }
 
@@ -535,14 +533,73 @@ class _EventUpsertViewState extends State<EventUpsertView> {
 
   String _teamKey(TeamMember tm) => "${tm.userId}|${tm.role}|${tm.status}";
   bool _isPersisted(TeamMember tm) => _persistedTeamKeys.contains(_teamKey(tm));
+  (Color fg, Color bg, IconData icon) _teamStatusPillStyle(
+    TeamMember tm,
+    EventUserStatusEnum st,
+  ) {
+    if (tm.isSlot || st == EventUserStatusEnum.open) {
+      return (AppTheme.dangerColor, AppTheme.dangerBg, Icons.person_outline);
+    }
+    switch (st) {
+      case EventUserStatusEnum.accepted_user:
+      case EventUserStatusEnum.accepted_flight_school:
+        return (
+          AppTheme.successColor,
+          AppTheme.successBg,
+          Icons.check_circle_outline_rounded,
+        );
+      case EventUserStatusEnum.pending_user:
+        return (
+          AppTheme.warningColor,
+          AppTheme.warningBg,
+          Icons.schedule_rounded,
+        );
+      case EventUserStatusEnum.pending_flight_school:
+        return (
+          AppTheme.infoColor,
+          AppTheme.infoBg,
+          Icons.mark_email_unread_outlined,
+        );
+      case EventUserStatusEnum.user_requests_change:
+        return (
+          AppTheme.warningColor,
+          AppTheme.warningBg,
+          Icons.swap_horiz_rounded,
+        );
+      case EventUserStatusEnum.denied_user:
+      case EventUserStatusEnum.denied_flight_school:
+        return (AppTheme.dangerColor, AppTheme.dangerBg, Icons.cancel_outlined);
+      case EventUserStatusEnum.open:
+        return (AppTheme.dangerColor, AppTheme.dangerBg, Icons.person_outline);
+    }
+  }
+
   EventUserStatusEnum _statusOf(TeamMember tm) =>
       EventUserStatusLabelX.parse(tm.status);
 
-  bool _isOpenSlot(TeamMember tm) =>
-      tm.userId.isEmpty || tm.userId.startsWith("slot_");
+  bool _isOpenSlot(TeamMember tm) => tm.isSlot;
+
+  List<String> _collectUsedGuestNames(FlightSchoolModelFlightSchoolView fs) {
+    final seen = <String>{};
+    final out = <String>[];
+    void addName(String raw) {
+      final t = raw.trim();
+      if (t.isEmpty) return;
+      if (seen.add(t.toLowerCase())) out.add(t);
+    }
+
+    for (final n in FlightSchoolService.collectUsedGuestNames(fs.events)) {
+      addName(n);
+    }
+    for (final tm in _team) {
+      if (tm.isGuest) addName(tm.name);
+    }
+    out.sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    return out;
+  }
 
   String _resolveAvatarUrl(TeamMember tm, List<UserSummary> members) {
-    if (_isOpenSlot(tm)) return '';
+    if (!tm.hasAccount) return '';
     if (tm.avatarUrl.trim().isNotEmpty) return tm.avatarUrl.trim();
     final hit = members.where((m) => m.matchesId(tm.userId)).toList();
     if (hit.isNotEmpty) return hit.first.avatarUrl;
@@ -633,36 +690,29 @@ class _EventUpsertViewState extends State<EventUpsertView> {
         hasEventConflict || tandemConflict != null || crossConflicts.isNotEmpty;
     final isAvailable = st.hasAvailability && !st.hasBlackout && !hasConflict;
 
-    final Color? bg =
-        (st.hasBlackout || hasConflict)
-            ? AppTheme.dangerColor.withValues(alpha: 0.10)
-            : isAvailable
-            ? AppTheme.successColor.withValues(alpha: 0.16)
-            : null;
-    final Color? borderColor =
-        (st.hasBlackout || hasConflict)
-            ? AppTheme.dangerColor.withValues(alpha: 0.35)
-            : isAvailable
-            ? AppTheme.successColor.withValues(alpha: 0.45)
-            : null;
+    final Color? bg = (st.hasBlackout || hasConflict)
+        ? AppTheme.dangerColor.withValues(alpha: 0.10)
+        : isAvailable
+        ? AppTheme.successColor.withValues(alpha: 0.16)
+        : null;
+    final Color? borderColor = (st.hasBlackout || hasConflict)
+        ? AppTheme.dangerColor.withValues(alpha: 0.35)
+        : isAvailable
+        ? AppTheme.successColor.withValues(alpha: 0.45)
+        : null;
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-      decoration:
-          bg != null
-              ? BoxDecoration(
-                color: bg,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: borderColor!),
-              )
-              : null,
+      decoration: bg != null
+          ? BoxDecoration(
+              color: bg,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: borderColor!),
+            )
+          : null,
       child: Row(
         children: [
-          UserAvatar(
-            avatarUrl: m.avatarUrl,
-            name: m.displayName,
-            radius: 12,
-          ),
+          UserAvatar(avatarUrl: m.avatarUrl, name: m.displayName, radius: 12),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
@@ -759,13 +809,17 @@ class _EventUpsertViewState extends State<EventUpsertView> {
     final conflicts = <Event>[];
     for (final ev in fs.events) {
       if (currentEventId != null && ev.id == currentEventId) continue;
-      if (ev.status == EventStatusEnum.canceled) continue;
+      if (ev.status == EventStatusEnum.canceled ||
+          ev.status == EventStatusEnum.draft) {
+        continue;
+      }
       final overlapsTime =
           ev.startTime.isBefore(_end) && ev.endTime.isAfter(_start);
       if (!overlapsTime) continue;
 
       final booked = ev.team.any((t) {
-        if (t.isSlot) return false;
+        if (!t.hasAccount) return false;
+        if (EventRoleEnum.isTeamEventRole(t.role)) return false;
         final st = EventUserStatusLabelX.parse(t.status);
         if (st == EventUserStatusEnum.denied_user ||
             st == EventUserStatusEnum.denied_flight_school) {
@@ -843,9 +897,9 @@ class _EventUpsertViewState extends State<EventUpsertView> {
       final ok = await widget.onDelete!(widget.initialEvent!);
       if (!mounted) return;
       if (ok) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          const SnackBar(content: Text("Event wurde gelöscht.")),
-        );
+        ScaffoldMessenger.maybeOf(
+          context,
+        )?.showSnackBar(const SnackBar(content: Text("Event wurde gelöscht.")));
         Navigator.pop(context);
       } else {
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(
@@ -866,10 +920,7 @@ class _EventUpsertViewState extends State<EventUpsertView> {
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (_) => _DateTimePickerSheet(
-        initial: initial,
-        title: title,
-      ),
+      builder: (_) => _DateTimePickerSheet(initial: initial, title: title),
     );
   }
 
@@ -922,10 +973,381 @@ class _EventUpsertViewState extends State<EventUpsertView> {
         _lockDuration = false;
       } else {
         final dur = _end.difference(_start);
-        _lockedDuration =
-            dur.inMinutes > 0 ? dur : const Duration(hours: 2);
+        _lockedDuration = dur.inMinutes > 0 ? dur : const Duration(hours: 2);
         _lockDuration = true;
       }
+    });
+  }
+
+  Future<void> _handleStatusChange(EventStatusEnum? next) async {
+    if (next == null || next == _status) return;
+    if (next == EventStatusEnum.draft) {
+      final assignedCount = _team.where((tm) => !tm.isSlot).length;
+      if (assignedCount > 0) {
+        final ok = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Auf „Entwurf“ umstellen?'),
+            content: Text(
+              'Im Status „Entwurf“ sind noch keine Schichtzuweisungen möglich – nur offene Stellen für die grobe Saisonplanung.\n\n'
+              'Alle $assignedCount bereits eingeteilten oder angefragten Positionen werden zu offenen Stellen zurückgesetzt (Teamevent-Einladungen werden entfernt). Fortfahren?',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Abbrechen'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Als Entwurf übernehmen'),
+              ),
+            ],
+          ),
+        );
+        if (ok != true || !mounted) return;
+        final nowMicros = DateTime.now().microsecondsSinceEpoch;
+        setState(() {
+          _status = EventStatusEnum.draft;
+          _team = _team
+              .where((tm) => !EventRoleEnum.isTeamEventRole(tm.role))
+              .toList()
+              .asMap()
+              .entries
+              .map((entry) {
+                final tm = entry.value;
+                if (tm.isSlot) return tm;
+                return tm.copyWith(
+                  userId: 'slot_${nowMicros}_${entry.key}',
+                  name: 'Offene Stelle',
+                  avatarUrl: '',
+                  status: EventUserStatusEnum.open.name,
+                  clearSwap: true,
+                );
+              })
+              .toList();
+        });
+        return;
+      }
+    }
+    setState(() => _status = next);
+  }
+
+  /// Öffnet den Teamevent-Einladungsdialog (Alle / Nur Stammteam / Individuell).
+  /// Neu ausgewählte Mitglieder werden als Anfrage (`pending_user`) mit Rolle
+  /// `Teamevent` hinzugefügt; abgewählte Einladungen werden zurückgezogen.
+  Future<void> _openTeamEventInviteDialog() async {
+    if (_status == EventStatusEnum.draft) return;
+    final fs = context.read<FlightSchoolProvider>().flightSchool;
+    if (fs == null) return;
+
+    final sortedMembers = List<UserSummary>.from(fs.members)
+      ..sort(
+        (a, b) =>
+            a.displayName.toLowerCase().compareTo(b.displayName.toLowerCase()),
+      );
+
+    final existingByMemberId = <String, TeamMember>{};
+    for (final tm in _team) {
+      if (!tm.hasAccount || !EventRoleEnum.isTeamEventRole(tm.role)) continue;
+      final match = sortedMembers
+          .where((m) => m.matchesId(tm.userId))
+          .firstOrNull;
+      if (match != null) {
+        existingByMemberId[match.id] = tm;
+      }
+    }
+
+    final selectedIds = Set<String>.from(existingByMemberId.keys);
+    final searchCtrl = TextEditingController();
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) {
+          final cs = Theme.of(ctx).colorScheme;
+          final q = searchCtrl.text.trim().toLowerCase();
+          final visible = q.isEmpty
+              ? sortedMembers
+              : sortedMembers
+                    .where(
+                      (m) =>
+                          m.displayName.toLowerCase().contains(q) ||
+                          m.mail.toLowerCase().contains(q),
+                    )
+                    .toList();
+
+          final coreMembers = sortedMembers
+              .where((m) => m.teamTier == TeamTierEnum.core)
+              .toList();
+
+          return AlertDialog(
+            titlePadding: const EdgeInsets.fromLTRB(20, 18, 16, 8),
+            title: Row(
+              children: [
+                Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    color: AppTheme.primaryTint,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Icon(
+                    Icons.groups_outlined,
+                    color: AppTheme.primaryColor,
+                    size: 20,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                const Expanded(
+                  child: Text(
+                    'Teamevent einladen',
+                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+                  ),
+                ),
+              ],
+            ),
+            content: SizedBox(
+              width: 460,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.sizeOf(ctx).height * 0.62,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      'Wähle aus, wer zu diesem Teamevent eingeladen wird. Neue Personen erhalten eine normale Anfrage mit der Rolle „Teamevent“.',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        height: 1.35,
+                        color: cs.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        ActionChip(
+                          avatar: const Icon(Icons.groups_rounded, size: 16),
+                          label: Text(
+                            'Alle (${sortedMembers.length})',
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => setLocal(() {
+                            selectedIds
+                              ..clear()
+                              ..addAll(sortedMembers.map((m) => m.id));
+                          }),
+                        ),
+                        ActionChip(
+                          avatar: const Icon(
+                            Icons.star_outline_rounded,
+                            size: 16,
+                          ),
+                          label: Text(
+                            'Nur Stammteam (${coreMembers.length})',
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => setLocal(() {
+                            selectedIds
+                              ..clear()
+                              ..addAll(coreMembers.map((m) => m.id));
+                          }),
+                        ),
+                        ActionChip(
+                          avatar: const Icon(Icons.deselect_rounded, size: 16),
+                          label: const Text(
+                            'Keine',
+                            style: TextStyle(fontSize: 12),
+                          ),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => setLocal(() => selectedIds.clear()),
+                        ),
+                      ],
+                    ),
+                    if (sortedMembers.length > 6) ...[
+                      const SizedBox(height: 8),
+                      TextField(
+                        controller: searchCtrl,
+                        decoration: const InputDecoration(
+                          isDense: true,
+                          prefixIcon: Icon(Icons.search, size: 18),
+                          hintText: 'Mitglied suchen…',
+                        ),
+                        onChanged: (_) => setLocal(() {}),
+                      ),
+                    ],
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Text(
+                          '${selectedIds.length} von ${sortedMembers.length} ausgewählt',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: cs.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    if (sortedMembers.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 16),
+                        child: Text(
+                          'Noch keine aktiven Teammitglieder in dieser Flugschule.',
+                          style: TextStyle(color: cs.onSurfaceVariant),
+                        ),
+                      )
+                    else
+                      Flexible(
+                        child: ListView.separated(
+                          shrinkWrap: true,
+                          itemCount: visible.length,
+                          separatorBuilder: (_, __) =>
+                              const SizedBox(height: 4),
+                          itemBuilder: (_, idx) {
+                            final m = visible[idx];
+                            final checked = selectedIds.contains(m.id);
+                            final existing = existingByMemberId[m.id];
+                            final existingStatus = existing?.statusEnum;
+                            final statusLabel = switch (existingStatus) {
+                              EventUserStatusEnum.accepted_user ||
+                              EventUserStatusEnum.accepted_flight_school =>
+                                'Zugesagt',
+                              EventUserStatusEnum.pending_user => 'Angefragt',
+                              EventUserStatusEnum.denied_user => 'Abgelehnt',
+                              _ => null,
+                            };
+
+                            return Container(
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: checked
+                                      ? AppTheme.primaryColor.withValues(
+                                          alpha: 0.45,
+                                        )
+                                      : cs.outlineVariant.withValues(
+                                          alpha: 0.6,
+                                        ),
+                                ),
+                              ),
+                              child: CheckboxListTile(
+                                dense: true,
+                                controlAffinity:
+                                    ListTileControlAffinity.leading,
+                                contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 0,
+                                ),
+                                value: checked,
+                                onChanged: (v) {
+                                  setLocal(() {
+                                    if (v == true) {
+                                      selectedIds.add(m.id);
+                                    } else {
+                                      selectedIds.remove(m.id);
+                                    }
+                                  });
+                                },
+                                secondary: UserAvatar(
+                                  avatarUrl: m.avatarUrl,
+                                  name: m.displayName,
+                                  radius: 14,
+                                ),
+                                title: Text(
+                                  m.displayName,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 13,
+                                  ),
+                                ),
+                                subtitle: Text(
+                                  '${m.teamTier.label}${statusLabel != null ? ' · $statusLabel' : ''}',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    color: cs.onSurfaceVariant,
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    if (existingByMemberId.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        'Hinweis: Abgewählte Personen werden aus dem Teamevent entfernt (Anfrage wird zurückgezogen).',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Abbrechen'),
+              ),
+              FilledButton.icon(
+                onPressed: () => Navigator.pop(ctx, true),
+                icon: const Icon(Icons.send_outlined, size: 17),
+                label: Text('Übernehmen (${selectedIds.length})'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    searchCtrl.dispose();
+
+    if (confirmed != true || !mounted) return;
+
+    setState(() {
+      final kept = <TeamMember>[];
+      final retainedIds = <String>{};
+
+      for (final tm in _team) {
+        if (!EventRoleEnum.isTeamEventRole(tm.role)) {
+          kept.add(tm);
+          continue;
+        }
+        // Bestehende Teamevent-Einladung nur behalten, wenn Mitglied weiterhin gewählt ist
+        final match = sortedMembers
+            .where((m) => tm.hasAccount && m.matchesId(tm.userId))
+            .firstOrNull;
+        if (match != null && selectedIds.contains(match.id)) {
+          kept.add(tm);
+          retainedIds.add(match.id);
+        }
+      }
+
+      // Neu ausgewählte Mitglieder als Anfrage (pending_user) hinzufügen
+      for (final m in sortedMembers) {
+        if (!selectedIds.contains(m.id) || retainedIds.contains(m.id)) continue;
+        kept.add(
+          TeamMember(
+            userId: m.id,
+            name: m.displayName,
+            avatarUrl: m.avatarUrl,
+            role: kTeamEventRoleName,
+            status: EventUserStatusEnum.pending_user.name,
+          ),
+        );
+      }
+
+      _team = kept;
     });
   }
 
@@ -935,9 +1357,13 @@ class _EventUpsertViewState extends State<EventUpsertView> {
     final fs = context.read<FlightSchoolProvider>().flightSchool;
     if (fs == null) return;
 
+    final isDraft = _status == EventStatusEnum.draft;
     final roleNames = fs.availableRoleNames;
     String selectedRole = roleNames.first;
     String? selectedMemberId;
+    bool isGuestMode = false;
+    final guestNameCtrl = TextEditingController();
+    final usedGuestNames = _collectUsedGuestNames(fs);
     String? qualWarning;
     bool checkingQual = false;
     int qualCheckSeq = 0;
@@ -950,12 +1376,16 @@ class _EventUpsertViewState extends State<EventUpsertView> {
             fs.members.where((m) => !_team.any((t) => t.userId == m.id)),
             fs,
           );
-          final selectedMember = selectedMemberId == null
+          final selectedMember =
+              (isDraft || isGuestMode || selectedMemberId == null)
               ? null
               : availableMembers
-                  .where((m) => m.id == selectedMemberId)
-                  .firstOrNull;
-          if (selectedMemberId != null && selectedMember == null) {
+                    .where((m) => m.id == selectedMemberId)
+                    .firstOrNull;
+          if (!isDraft &&
+              !isGuestMode &&
+              selectedMemberId != null &&
+              selectedMember == null) {
             selectedMemberId = null;
           }
 
@@ -1004,7 +1434,9 @@ class _EventUpsertViewState extends State<EventUpsertView> {
           final doubleBooked = allConflictLabels.isNotEmpty;
 
           return AlertDialog(
-            title: const Text("Team-Eintrag hinzufügen"),
+            title: Text(
+              isDraft ? "Offene Stelle hinzufügen" : "Team-Eintrag hinzufügen",
+            ),
             content: SizedBox(
               width: 450,
               child: SingleChildScrollView(
@@ -1012,56 +1444,155 @@ class _EventUpsertViewState extends State<EventUpsertView> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    InputDecorator(
-                      decoration: const InputDecoration(
-                        labelText: "Mitglied (optional)",
-                        contentPadding: EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 4,
-                        ),
+                    if (isDraft) ...[
+                      const _NoticeBanner(
+                        icon: Icons.edit_note_rounded,
+                        color: Color(0xFF475569),
+                        text:
+                            'Im Status „Entwurf“ können nur offene Stellen angelegt werden. Sobald du den Status auf „Geplant“ umstellst, kannst du Personen zuweisen.',
                       ),
-                      child: DropdownButtonHideUnderline(
-                        child: DropdownButton<String?>(
-                          value: selectedMemberId,
-                          isExpanded: true,
-                          items: [
-                            const DropdownMenuItem<String?>(
-                              value: null,
-                              child: Row(
-                                children: [
-                                  Icon(Icons.person_add_alt, size: 17),
-                                  SizedBox(width: 8),
-                                  Expanded(
-                                    child: Text(
-                                      "Offene Stelle (Open Opportunity)",
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ),
-                                ],
-                              ),
+                      const SizedBox(height: 12),
+                    ] else ...[
+                      SegmentedButton<bool>(
+                        showSelectedIcon: false,
+                        style: const ButtonStyle(
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        segments: const [
+                          ButtonSegment(
+                            value: false,
+                            label: Text(
+                              'Mitglied / Offen',
+                              style: TextStyle(fontSize: 12),
                             ),
-                            ...availableMembers.map((m) {
-                              return DropdownMenuItem<String?>(
-                                value: m.id,
-                                child: _buildMemberDropdownRow(m, fs),
-                              );
-                            }),
-                          ],
-                          onChanged: (v) {
-                            final nextMember = v == null
-                                ? null
-                                : availableMembers
-                                    .where((m) => m.id == v)
-                                    .firstOrNull;
-                            setLocal(() {
-                              selectedMemberId = v;
+                          ),
+                          ButtonSegment(
+                            value: true,
+                            label: Text(
+                              'Name ohne Account',
+                              style: TextStyle(fontSize: 12),
+                            ),
+                          ),
+                        ],
+                        selected: {isGuestMode},
+                        onSelectionChanged: (sel) {
+                          setLocal(() {
+                            isGuestMode = sel.first;
+                            if (isGuestMode) {
                               qualWarning = null;
-                            });
-                            runQualCheck(nextMember, selectedRole);
-                          },
-                        ),
+                              checkingQual = false;
+                            }
+                          });
+                        },
                       ),
-                    ),
+                      const SizedBox(height: 12),
+                      if (!isGuestMode)
+                        InputDecorator(
+                          decoration: const InputDecoration(
+                            labelText: "Mitglied (optional)",
+                            contentPadding: EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 4,
+                            ),
+                          ),
+                          child: DropdownButtonHideUnderline(
+                            child: DropdownButton<String?>(
+                              value: selectedMemberId,
+                              isExpanded: true,
+                              items: [
+                                const DropdownMenuItem<String?>(
+                                  value: null,
+                                  child: Row(
+                                    children: [
+                                      Icon(Icons.person_add_alt, size: 17),
+                                      SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          "Offene Stelle (Open Opportunity)",
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                ...availableMembers.map((m) {
+                                  return DropdownMenuItem<String?>(
+                                    value: m.id,
+                                    child: _buildMemberDropdownRow(m, fs),
+                                  );
+                                }),
+                              ],
+                              onChanged: (v) {
+                                final nextMember = v == null
+                                    ? null
+                                    : availableMembers
+                                          .where((m) => m.id == v)
+                                          .firstOrNull;
+                                setLocal(() {
+                                  selectedMemberId = v;
+                                  qualWarning = null;
+                                });
+                                runQualCheck(nextMember, selectedRole);
+                              },
+                            ),
+                          ),
+                        )
+                      else ...[
+                        TextField(
+                          controller: guestNameCtrl,
+                          autofocus: true,
+                          textCapitalization: TextCapitalization.words,
+                          decoration: const InputDecoration(
+                            labelText: 'Vor- oder Vor- & Nachname',
+                            hintText: 'z. B. Max oder Max Mustermann',
+                            prefixIcon: Icon(Icons.badge_outlined),
+                          ),
+                          onChanged: (_) => setLocal(() {}),
+                        ),
+                        if (usedGuestNames.isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          Text(
+                            'Bereits verwendete Namen:',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 4,
+                            children: usedGuestNames.map((n) {
+                              final isSel =
+                                  guestNameCtrl.text.trim().toLowerCase() ==
+                                  n.toLowerCase();
+                              return ChoiceChip(
+                                label: Text(
+                                  n,
+                                  style: const TextStyle(fontSize: 12),
+                                ),
+                                selected: isSel,
+                                visualDensity: VisualDensity.compact,
+                                onSelected: (_) => setLocal(() {
+                                  guestNameCtrl.text = n;
+                                  guestNameCtrl.selection =
+                                      TextSelection.collapsed(offset: n.length);
+                                }),
+                              );
+                            }).toList(),
+                          ),
+                        ],
+                        const SizedBox(height: 6),
+                        Text(
+                          'Wird als besetzt geplant und beim späteren Beitritt automatisch zur Verknüpfung vorgeschlagen.',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ],
                     const SizedBox(height: 10),
                     InputDecorator(
                       decoration: const InputDecoration(
@@ -1173,45 +1704,68 @@ class _EventUpsertViewState extends State<EventUpsertView> {
                   ),
                 ),
               FilledButton(
-                onPressed: () async {
-                  if (selectedMember == null) {
-                    Navigator.pop(
-                      ctx,
-                      TeamMember(
-                        userId:
-                            "slot_${DateTime.now().microsecondsSinceEpoch}",
-                        name: "Offene Stelle",
-                        role: selectedRole,
-                        status: EventUserStatusEnum.open.name,
-                      ),
-                    );
-                    return;
-                  }
-                  if (doubleBooked) {
-                    final ok = await showAdminDoubleBookingConfirmDialog(
-                      ctx,
-                      title: 'Doppelbesetzung bestätigen',
-                      message:
-                          '${selectedMember.displayName} ist in diesem Zeitraum bereits anderweitig verplant. Möchtest du die Person trotzdem fest einteilen?',
-                      conflicts: allConflictLabels,
-                      confirmLabel: 'Trotzdem einteilen',
-                    );
-                    if (!ok || !ctx.mounted) return;
-                  }
-                  Navigator.pop(
-                    ctx,
-                    TeamMember(
-                      userId: selectedMember.id,
-                      name: selectedMember.displayName,
-                      avatarUrl: selectedMember.avatarUrl,
-                      role: selectedRole,
-                      // Admin-Zuweisung ist unabhängig von der Planungsstufe verbindlich
-                      status: EventUserStatusEnum.accepted_flight_school.name,
-                    ),
-                  );
-                },
+                onPressed: (isGuestMode && guestNameCtrl.text.trim().isEmpty)
+                    ? null
+                    : () async {
+                        if (isGuestMode) {
+                          final gName = guestNameCtrl.text.trim();
+                          if (gName.isEmpty) return;
+                          Navigator.pop(
+                            ctx,
+                            TeamMember(
+                              userId: '',
+                              name: gName,
+                              role: selectedRole,
+                              status: EventUserStatusEnum
+                                  .accepted_flight_school
+                                  .name,
+                            ),
+                          );
+                          return;
+                        }
+                        if (selectedMember == null) {
+                          Navigator.pop(
+                            ctx,
+                            TeamMember(
+                              userId:
+                                  "slot_${DateTime.now().microsecondsSinceEpoch}",
+                              name: "Offene Stelle",
+                              role: selectedRole,
+                              status: EventUserStatusEnum.open.name,
+                            ),
+                          );
+                          return;
+                        }
+                        if (doubleBooked) {
+                          final ok = await showAdminDoubleBookingConfirmDialog(
+                            ctx,
+                            title: 'Doppelbesetzung bestätigen',
+                            message:
+                                '${selectedMember.displayName} ist in diesem Zeitraum bereits anderweitig verplant. Möchtest du die Person trotzdem fest einteilen?',
+                            conflicts: allConflictLabels,
+                            confirmLabel: 'Trotzdem einteilen',
+                          );
+                          if (!ok || !ctx.mounted) return;
+                        }
+                        Navigator.pop(
+                          ctx,
+                          TeamMember(
+                            userId: selectedMember.id,
+                            name: selectedMember.displayName,
+                            avatarUrl: selectedMember.avatarUrl,
+                            role: selectedRole,
+                            // Admin-Zuweisung ist unabhängig von der Planungsstufe verbindlich
+                            status:
+                                EventUserStatusEnum.accepted_flight_school.name,
+                          ),
+                        );
+                      },
                 child: Text(
-                  selectedMember == null ? "Hinzufügen" : "Fest einteilen",
+                  isGuestMode
+                      ? "Fest einteilen"
+                      : (selectedMember == null
+                            ? "Hinzufügen"
+                            : "Fest einteilen"),
                 ),
               ),
             ],
@@ -1219,6 +1773,7 @@ class _EventUpsertViewState extends State<EventUpsertView> {
         },
       ),
     );
+    guestNameCtrl.dispose();
 
     if (result != null) {
       setState(() => _team.add(result));
@@ -1235,6 +1790,7 @@ class _EventUpsertViewState extends State<EventUpsertView> {
     final fs = context.read<FlightSchoolProvider>().flightSchool;
     if (fs == null) return;
 
+    final isDraft = _status == EventStatusEnum.draft;
     final currentStatus = _statusOf(tm);
     final roleNames = <String>{
       ...fs.availableRoleNames,
@@ -1243,7 +1799,12 @@ class _EventUpsertViewState extends State<EventUpsertView> {
 
     String role = EventRoleEnum.displayLabel(tm.role);
     if (!roleNames.contains(role)) role = roleNames.first;
-    String? selectedUserId = _isOpenSlot(tm) ? null : tm.userId;
+    String? selectedUserId = (!isDraft && tm.hasAccount) ? tm.userId : null;
+    bool isGuestMode = !isDraft && tm.isGuest;
+    final guestNameCtrl = TextEditingController(
+      text: tm.isGuest ? tm.name.trim() : '',
+    );
+    final usedGuestNames = _collectUsedGuestNames(fs);
     final userReqChange =
         currentStatus == EventUserStatusEnum.user_requests_change;
     final pendingFs =
@@ -1289,7 +1850,13 @@ class _EventUpsertViewState extends State<EventUpsertView> {
       }
       final s = sDay == evStartDay
           ? _start
-          : DateTime(sDay.year, sDay.month, sDay.day, _start.hour, _start.minute);
+          : DateTime(
+              sDay.year,
+              sDay.month,
+              sDay.day,
+              _start.hour,
+              _start.minute,
+            );
       var e = eDay == evEndDay
           ? _end
           : DateTime(eDay.year, eDay.month, eDay.day, _end.hour, _end.minute);
@@ -1302,8 +1869,9 @@ class _EventUpsertViewState extends State<EventUpsertView> {
     final origSlotStartDay = clampToEv(tm.effectiveStart(_start));
     final origSlotEndDay = clampToEv(tm.effectiveEnd(_end));
     DateTime selStartDay = origSlotStartDay;
-    DateTime selEndDay =
-        origSlotEndDay.isBefore(origSlotStartDay) ? origSlotStartDay : origSlotEndDay;
+    DateTime selEndDay = origSlotEndDay.isBefore(origSlotStartDay)
+        ? origSlotStartDay
+        : origSlotEndDay;
     bool editingPeriod = false;
     bool keepRemainder = true;
 
@@ -1339,16 +1907,16 @@ class _EventUpsertViewState extends State<EventUpsertView> {
             selectedUserId = null;
           }
 
-          final availStatus = selectedUserId != null
+          final availStatus = (!isGuestMode && selectedUserId != null)
               ? _availabilityStatusFor(selectedUserId!)
               : null;
-          final conflicts = selectedUserId != null
+          final conflicts = (!isGuestMode && selectedUserId != null)
               ? _conflictingEventsFor(selectedUserId!, fs)
               : const <Event>[];
-          final tandemConflict = selectedUserId != null
+          final tandemConflict = (!isGuestMode && selectedUserId != null)
               ? _tandemConflictFor(selectedUserId!, fs)
               : null;
-          final crossConflicts = selectedUserId != null
+          final crossConflicts = (!isGuestMode && selectedUserId != null)
               ? _crossSchoolConflictsFor(selectedUserId!, fs)
               : const <String>[];
           final allConflictLabels = <String>[
@@ -1395,15 +1963,15 @@ class _EventUpsertViewState extends State<EventUpsertView> {
                                       final swapUid = tm.swapRequestedBy!;
                                       final swapName =
                                           (tm.swapRequestedByName ?? '')
-                                                  .trim()
-                                                  .isNotEmpty
-                                              ? tm.swapRequestedByName!
-                                              : fs.resolveMemberName(swapUid);
-                                      final swapMember =
-                                          fs.findMemberByAnyId(swapUid);
+                                              .trim()
+                                              .isNotEmpty
+                                          ? tm.swapRequestedByName!
+                                          : fs.resolveMemberName(swapUid);
+                                      final swapMember = fs.findMemberByAnyId(
+                                        swapUid,
+                                      );
                                       final swapConflicts = <String>[
-                                        ...TandemService
-                                            .findMemberEventConflicts(
+                                        ...TandemService.findMemberEventConflicts(
                                           userId: swapMember?.id ?? swapUid,
                                           userRowId: swapMember?.userRowId,
                                           startTime: _start,
@@ -1421,20 +1989,21 @@ class _EventUpsertViewState extends State<EventUpsertView> {
                                       if (swapConflicts.isNotEmpty) {
                                         final ok =
                                             await showAdminDoubleBookingConfirmDialog(
-                                          ctx,
-                                          title: 'Doppelbesetzung bestätigen',
-                                          message:
-                                              '$swapName ist in diesem Zeitraum bereits anderweitig verplant. Möchtest du den Platztausch trotzdem bestätigen?',
-                                          conflicts: swapConflicts,
-                                          confirmLabel: 'Trotzdem tauschen',
-                                        );
+                                              ctx,
+                                              title:
+                                                  'Doppelbesetzung bestätigen',
+                                              message:
+                                                  '$swapName ist in diesem Zeitraum bereits anderweitig verplant. Möchtest du den Platztausch trotzdem bestätigen?',
+                                              conflicts: swapConflicts,
+                                              confirmLabel: 'Trotzdem tauschen',
+                                            );
                                         if (!ok || !ctx.mounted) return;
                                       }
                                       await PlanningService().approveSwap(
                                         flightSchoolId: fs.id,
                                         databaseId: fs.databaseId,
-                                        tableId:
-                                            fs.teamAssignmentsEventsCollectionId,
+                                        tableId: fs
+                                            .teamAssignmentsEventsCollectionId,
                                         assignmentId: tm.assignmentId!,
                                         newUserId: swapUid,
                                         newUserName: swapName,
@@ -1445,7 +2014,8 @@ class _EventUpsertViewState extends State<EventUpsertView> {
                                           userId: swapUid,
                                           name: swapName,
                                           status: EventUserStatusEnum
-                                              .accepted_flight_school.name,
+                                              .accepted_flight_school
+                                              .name,
                                           clearSwap: true,
                                         );
                                       });
@@ -1470,8 +2040,8 @@ class _EventUpsertViewState extends State<EventUpsertView> {
                                       await PlanningService().rejectSwap(
                                         flightSchoolId: fs.id,
                                         databaseId: fs.databaseId,
-                                        tableId:
-                                            fs.teamAssignmentsEventsCollectionId,
+                                        tableId: fs
+                                            .teamAssignmentsEventsCollectionId,
                                         assignmentId: tm.assignmentId!,
                                         eventName: _nameCtrl.text.trim(),
                                       );
@@ -1512,19 +2082,20 @@ class _EventUpsertViewState extends State<EventUpsertView> {
                                 if (doubleBooked) {
                                   final ok =
                                       await showAdminDoubleBookingConfirmDialog(
-                                    ctx,
-                                    title: 'Doppelbesetzung bestätigen',
-                                    message:
-                                        '${_resolveName(tm, members)} ist in diesem Zeitraum bereits anderweitig verplant. Möchtest du die Bewerbung trotzdem annehmen?',
-                                    conflicts: allConflictLabels,
-                                    confirmLabel: 'Trotzdem annehmen',
-                                  );
+                                        ctx,
+                                        title: 'Doppelbesetzung bestätigen',
+                                        message:
+                                            '${_resolveName(tm, members)} ist in diesem Zeitraum bereits anderweitig verplant. Möchtest du die Bewerbung trotzdem annehmen?',
+                                        conflicts: allConflictLabels,
+                                        confirmLabel: 'Trotzdem annehmen',
+                                      );
                                   if (!ok || !ctx.mounted) return;
                                 }
                                 setState(() {
                                   _team[index] = tm.copyWith(
                                     status: EventUserStatusEnum
-                                        .accepted_flight_school.name,
+                                        .accepted_flight_school
+                                        .name,
                                   );
                                 });
                                 Navigator.pop(ctx);
@@ -1543,8 +2114,8 @@ class _EventUpsertViewState extends State<EventUpsertView> {
                         onPressed: () {
                           setState(() {
                             _team[index] = tm.copyWith(
-                              status: EventUserStatusEnum
-                                  .denied_flight_school.name,
+                              status:
+                                  EventUserStatusEnum.denied_flight_school.name,
                             );
                           });
                           Navigator.pop(ctx);
@@ -1554,45 +2125,129 @@ class _EventUpsertViewState extends State<EventUpsertView> {
                       ),
                       const SizedBox(height: 12),
                     ],
-                    InputDecorator(
-                      decoration: const InputDecoration(
-                        labelText: "Mitglied",
-                        contentPadding: EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 4,
-                        ),
+                    if (isDraft) ...[
+                      const _NoticeBanner(
+                        icon: Icons.edit_note_rounded,
+                        color: Color(0xFF475569),
+                        text:
+                            'Entwurfsmodus: Personen können erst nach Umstellung auf „Geplant“ zugewiesen werden.',
                       ),
-                      child: DropdownButtonHideUnderline(
-                        child: DropdownButton<String?>(
-                          value: selectedUserId,
-                          isExpanded: true,
-                          items: [
-                            const DropdownMenuItem<String?>(
-                              value: null,
-                              child: Row(
-                                children: [
-                                  Icon(Icons.person_add_alt, size: 17),
-                                  SizedBox(width: 8),
-                                  Expanded(
-                                    child: Text(
-                                      "Offene Stelle (Open Opportunity)",
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
+                      const SizedBox(height: 10),
+                    ] else ...[
+                      SegmentedButton<bool>(
+                        showSelectedIcon: false,
+                        style: const ButtonStyle(
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        segments: const [
+                          ButtonSegment(
+                            value: false,
+                            label: Text(
+                              'Mitglied / Offen',
+                              style: TextStyle(fontSize: 12),
+                            ),
+                          ),
+                          ButtonSegment(
+                            value: true,
+                            label: Text(
+                              'Name ohne Account',
+                              style: TextStyle(fontSize: 12),
+                            ),
+                          ),
+                        ],
+                        selected: {isGuestMode},
+                        onSelectionChanged: (sel) =>
+                            setLocal(() => isGuestMode = sel.first),
+                      ),
+                      const SizedBox(height: 10),
+                      if (!isGuestMode)
+                        InputDecorator(
+                          decoration: const InputDecoration(
+                            labelText: "Mitglied",
+                            contentPadding: EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 4,
+                            ),
+                          ),
+                          child: DropdownButtonHideUnderline(
+                            child: DropdownButton<String?>(
+                              value: selectedUserId,
+                              isExpanded: true,
+                              items: [
+                                const DropdownMenuItem<String?>(
+                                  value: null,
+                                  child: Row(
+                                    children: [
+                                      Icon(Icons.person_add_alt, size: 17),
+                                      SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          "Offene Stelle (Open Opportunity)",
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                    ],
                                   ),
-                                ],
-                              ),
+                                ),
+                                ...availableMembers.map(
+                                  (m) => DropdownMenuItem<String?>(
+                                    value: m.id,
+                                    child: _buildMemberDropdownRow(m, fs),
+                                  ),
+                                ),
+                              ],
+                              onChanged: (v) =>
+                                  setLocal(() => selectedUserId = v),
                             ),
-                            ...availableMembers.map(
-                              (m) => DropdownMenuItem<String?>(
-                                value: m.id,
-                                child: _buildMemberDropdownRow(m, fs),
-                              ),
-                            ),
-                          ],
-                          onChanged: (v) => setLocal(() => selectedUserId = v),
+                          ),
+                        )
+                      else ...[
+                        TextField(
+                          controller: guestNameCtrl,
+                          textCapitalization: TextCapitalization.words,
+                          decoration: const InputDecoration(
+                            labelText: 'Vor- oder Vor- & Nachname',
+                            hintText: 'z. B. Max oder Max Mustermann',
+                            prefixIcon: Icon(Icons.badge_outlined),
+                          ),
+                          onChanged: (_) => setLocal(() {}),
                         ),
-                      ),
-                    ),
+                        if (usedGuestNames.isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          Text(
+                            'Bereits verwendete Namen:',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 4,
+                            children: usedGuestNames.map((n) {
+                              final isSel =
+                                  guestNameCtrl.text.trim().toLowerCase() ==
+                                  n.toLowerCase();
+                              return ChoiceChip(
+                                label: Text(
+                                  n,
+                                  style: const TextStyle(fontSize: 12),
+                                ),
+                                selected: isSel,
+                                visualDensity: VisualDensity.compact,
+                                onSelected: (_) => setLocal(() {
+                                  guestNameCtrl.text = n;
+                                  guestNameCtrl.selection =
+                                      TextSelection.collapsed(offset: n.length);
+                                }),
+                              );
+                            }).toList(),
+                          ),
+                        ],
+                      ],
+                    ],
                     const SizedBox(height: 10),
                     InputDecorator(
                       decoration: const InputDecoration(
@@ -1636,7 +2291,9 @@ class _EventUpsertViewState extends State<EventUpsertView> {
                                   Icons.date_range_outlined,
                                   size: 16,
                                   color: isFullEventRange
-                                      ? Theme.of(ctx).colorScheme.onSurfaceVariant
+                                      ? Theme.of(
+                                          ctx,
+                                        ).colorScheme.onSurfaceVariant
                                       : AppTheme.primaryColor,
                                 ),
                                 const SizedBox(width: 7),
@@ -1672,7 +2329,9 @@ class _EventUpsertViewState extends State<EventUpsertView> {
                                     size: 16,
                                   ),
                                   label: Text(
-                                    editingPeriod ? 'Fertig' : 'Zeitraum anpassen',
+                                    editingPeriod
+                                        ? 'Fertig'
+                                        : 'Zeitraum anpassen',
                                     style: const TextStyle(fontSize: 12),
                                   ),
                                 ),
@@ -1714,8 +2373,9 @@ class _EventUpsertViewState extends State<EventUpsertView> {
                                             if (d == null) return;
                                             setLocal(() {
                                               selStartDay = d;
-                                              if (selEndDay
-                                                  .isBefore(selStartDay)) {
+                                              if (selEndDay.isBefore(
+                                                selStartDay,
+                                              )) {
                                                 selEndDay = selStartDay;
                                               }
                                             });
@@ -1766,13 +2426,17 @@ class _EventUpsertViewState extends State<EventUpsertView> {
                                   ),
                                   if (!isFullEventRange)
                                     IconButton(
-                                      tooltip: 'Auf gesamtes Event zurücksetzen',
+                                      tooltip:
+                                          'Auf gesamtes Event zurücksetzen',
                                       visualDensity: VisualDensity.compact,
                                       onPressed: () => setLocal(() {
                                         selStartDay = evStartDay;
                                         selEndDay = evEndDay;
                                       }),
-                                      icon: const Icon(Icons.restart_alt_rounded, size: 19),
+                                      icon: const Icon(
+                                        Icons.restart_alt_rounded,
+                                        size: 19,
+                                      ),
                                     ),
                                 ],
                               ),
@@ -1780,7 +2444,8 @@ class _EventUpsertViewState extends State<EventUpsertView> {
                                 CheckboxListTile(
                                   dense: true,
                                   contentPadding: EdgeInsets.zero,
-                                  controlAffinity: ListTileControlAffinity.leading,
+                                  controlAffinity:
+                                      ListTileControlAffinity.leading,
                                   value: keepRemainder,
                                   onChanged: (v) =>
                                       setLocal(() => keepRemainder = v ?? true),
@@ -1846,7 +2511,7 @@ class _EventUpsertViewState extends State<EventUpsertView> {
                 onPressed: () => Navigator.pop(ctx),
                 child: const Text("Abbrechen"),
               ),
-              if (selectedUserId != null)
+              if (!isGuestMode && selectedUserId != null)
                 Tooltip(
                   message: doubleBooked
                       ? 'Bei Doppelbesetzung nicht möglich – bitte direkt übernehmen'
@@ -1855,8 +2520,9 @@ class _EventUpsertViewState extends State<EventUpsertView> {
                     onPressed: doubleBooked
                         ? null
                         : () {
-                            final m = members
-                                .firstWhere((x) => x.id == selectedUserId);
+                            final m = members.firstWhere(
+                              (x) => x.id == selectedUserId,
+                            );
                             final ts = subRangeTs(selStartDay, selEndDay);
                             setState(() {
                               _team[index] = tm.copyWith(
@@ -1929,111 +2595,155 @@ class _EventUpsertViewState extends State<EventUpsertView> {
                   ),
                 ),
               FilledButton(
-                onPressed: () async {
-                  final ts = subRangeTs(selStartDay, selEndDay);
-                  void appendRemainders(String? newUid) {
-                    if (!isMultiDay || !isSubSplitOfSlot || !keepRemainder) {
-                      return;
-                    }
-                    void addRem(DateTime rStart, DateTime rEnd) {
-                      final rTs = subRangeTs(rStart, rEnd);
-                      final keepPrev = newUid != null &&
-                          !_isOpenSlot(tm) &&
-                          tm.userId != newUid;
-                      _team.add(
-                        keepPrev
-                            ? tm.copyWith(
-                                clearAssignmentId: true,
-                                clearSwap: true,
-                                role: role,
-                                assignmentStart: rTs.start,
-                                assignmentEnd: rTs.end,
-                                clearPeriod: rTs.start == null,
-                              )
-                            : TeamMember(
-                                userId:
-                                    "slot_${DateTime.now().microsecondsSinceEpoch}_${rStart.day}",
-                                name: "Offene Stelle",
-                                role: role,
-                                status: EventUserStatusEnum.open.name,
-                                assignmentStart: rTs.start,
-                                assignmentEnd: rTs.end,
+                onPressed: (isGuestMode && guestNameCtrl.text.trim().isEmpty)
+                    ? null
+                    : () async {
+                        final ts = subRangeTs(selStartDay, selEndDay);
+                        void appendRemainders({
+                          String? newUid,
+                          String? newGuestName,
+                        }) {
+                          if (!isMultiDay ||
+                              !isSubSplitOfSlot ||
+                              !keepRemainder) {
+                            return;
+                          }
+                          void addRem(DateTime rStart, DateTime rEnd) {
+                            final rTs = subRangeTs(rStart, rEnd);
+                            final isSameAssignee =
+                                (newUid != null &&
+                                    tm.hasAccount &&
+                                    tm.userId == newUid) ||
+                                (newGuestName != null &&
+                                    tm.isGuest &&
+                                    tm.name.trim().toLowerCase() ==
+                                        newGuestName.trim().toLowerCase());
+                            final keepPrev =
+                                (newUid != null || newGuestName != null) &&
+                                !_isOpenSlot(tm) &&
+                                !isSameAssignee;
+                            _team.add(
+                              keepPrev
+                                  ? tm.copyWith(
+                                      clearAssignmentId: true,
+                                      clearSwap: true,
+                                      role: role,
+                                      assignmentStart: rTs.start,
+                                      assignmentEnd: rTs.end,
+                                      clearPeriod: rTs.start == null,
+                                    )
+                                  : TeamMember(
+                                      userId:
+                                          "slot_${DateTime.now().microsecondsSinceEpoch}_${rStart.day}",
+                                      name: "Offene Stelle",
+                                      role: role,
+                                      status: EventUserStatusEnum.open.name,
+                                      assignmentStart: rTs.start,
+                                      assignmentEnd: rTs.end,
+                                    ),
+                            );
+                          }
+
+                          if (selStartDay.isAfter(origSlotStartDay)) {
+                            addRem(
+                              origSlotStartDay,
+                              DateTime(
+                                selStartDay.year,
+                                selStartDay.month,
+                                selStartDay.day - 1,
                               ),
-                      );
-                    }
+                            );
+                          }
+                          if (selEndDay.isBefore(origSlotEndDay)) {
+                            addRem(
+                              DateTime(
+                                selEndDay.year,
+                                selEndDay.month,
+                                selEndDay.day + 1,
+                              ),
+                              origSlotEndDay,
+                            );
+                          }
+                        }
 
-                    if (selStartDay.isAfter(origSlotStartDay)) {
-                      addRem(
-                        origSlotStartDay,
-                        DateTime(
-                          selStartDay.year,
-                          selStartDay.month,
-                          selStartDay.day - 1,
-                        ),
-                      );
-                    }
-                    if (selEndDay.isBefore(origSlotEndDay)) {
-                      addRem(
-                        DateTime(
-                          selEndDay.year,
-                          selEndDay.month,
-                          selEndDay.day + 1,
-                        ),
-                        origSlotEndDay,
-                      );
-                    }
-                  }
+                        if (isGuestMode) {
+                          final gName = guestNameCtrl.text.trim();
+                          if (gName.isEmpty) return;
+                          setState(() {
+                            _team[index] = tm.copyWith(
+                              userId: '',
+                              name: gName,
+                              avatarUrl: '',
+                              role: role,
+                              status: EventUserStatusEnum
+                                  .accepted_flight_school
+                                  .name,
+                              clearSwap: true,
+                              assignmentStart: ts.start,
+                              assignmentEnd: ts.end,
+                              clearPeriod: ts.start == null,
+                            );
+                            appendRemainders(newGuestName: gName);
+                          });
+                          Navigator.pop(ctx);
+                          return;
+                        }
 
-                  if (selectedUserId == null) {
-                    setState(() {
-                      _team[index] = tm.copyWith(
-                        userId:
-                            "slot_${DateTime.now().microsecondsSinceEpoch}",
-                        name: "Offene Stelle",
-                        avatarUrl: '',
-                        role: role,
-                        status: EventUserStatusEnum.open.name,
-                        clearSwap: true,
-                        assignmentStart: ts.start,
-                        assignmentEnd: ts.end,
-                        clearPeriod: ts.start == null,
-                      );
-                      appendRemainders(null);
-                    });
-                    Navigator.pop(ctx);
-                    return;
-                  }
-                  final m = members.firstWhere((x) => x.id == selectedUserId);
-                  if (doubleBooked) {
-                    final ok = await showAdminDoubleBookingConfirmDialog(
-                      ctx,
-                      title: 'Doppelbesetzung bestätigen',
-                      message:
-                          '${m.displayName} ist in diesem Zeitraum bereits anderweitig verplant. Möchtest du die Zuweisung trotzdem übernehmen?',
-                      conflicts: allConflictLabels,
-                      confirmLabel: 'Trotzdem übernehmen',
-                    );
-                    if (!ok || !ctx.mounted) return;
-                  }
-                  final changedPerson = selectedUserId != tm.userId;
-                  setState(() {
-                    _team[index] = tm.copyWith(
-                      userId: m.id,
-                      name: m.displayName,
-                      avatarUrl: m.avatarUrl,
-                      role: role,
-                      // Direktes Übernehmen teilt verbindlich ein
-                      status: changedPerson
-                          ? EventUserStatusEnum.accepted_flight_school.name
-                          : tm.status,
-                      assignmentStart: ts.start,
-                      assignmentEnd: ts.end,
-                      clearPeriod: ts.start == null,
-                    );
-                    appendRemainders(m.id);
-                  });
-                  Navigator.pop(ctx);
-                },
+                        if (selectedUserId == null) {
+                          setState(() {
+                            _team[index] = tm.copyWith(
+                              userId:
+                                  "slot_${DateTime.now().microsecondsSinceEpoch}",
+                              name: "Offene Stelle",
+                              avatarUrl: '',
+                              role: role,
+                              status: EventUserStatusEnum.open.name,
+                              clearSwap: true,
+                              assignmentStart: ts.start,
+                              assignmentEnd: ts.end,
+                              clearPeriod: ts.start == null,
+                            );
+                            appendRemainders();
+                          });
+                          Navigator.pop(ctx);
+                          return;
+                        }
+                        final m = members.firstWhere(
+                          (x) => x.id == selectedUserId,
+                        );
+                        if (doubleBooked) {
+                          final ok = await showAdminDoubleBookingConfirmDialog(
+                            ctx,
+                            title: 'Doppelbesetzung bestätigen',
+                            message:
+                                '${m.displayName} ist in diesem Zeitraum bereits anderweitig verplant. Möchtest du die Zuweisung trotzdem übernehmen?',
+                            conflicts: allConflictLabels,
+                            confirmLabel: 'Trotzdem übernehmen',
+                          );
+                          if (!ok || !ctx.mounted) return;
+                        }
+                        final changedPerson =
+                            !tm.hasAccount || selectedUserId != tm.userId;
+                        setState(() {
+                          _team[index] = tm.copyWith(
+                            userId: m.id,
+                            name: m.displayName,
+                            avatarUrl: m.avatarUrl,
+                            role: role,
+                            // Direktes Übernehmen teilt verbindlich ein
+                            status: changedPerson
+                                ? EventUserStatusEnum
+                                      .accepted_flight_school
+                                      .name
+                                : tm.status,
+                            assignmentStart: ts.start,
+                            assignmentEnd: ts.end,
+                            clearPeriod: ts.start == null,
+                          );
+                          appendRemainders(newUid: m.id);
+                        });
+                        Navigator.pop(ctx);
+                      },
                 child: const Text("Übernehmen"),
               ),
             ],
@@ -2041,6 +2751,7 @@ class _EventUpsertViewState extends State<EventUpsertView> {
         },
       ),
     );
+    guestNameCtrl.dispose();
 
     if (res == 'delete') {
       setState(() => _team.removeAt(index));
@@ -2062,12 +2773,36 @@ class _EventUpsertViewState extends State<EventUpsertView> {
     final bool dateChanged =
         isEdit && (_start != _origStart || _end != _origEnd);
 
+    // Im Entwurf sicherstellen, dass ausschließlich offene Stellen gespeichert werden
+    if (_status == EventStatusEnum.draft) {
+      final nowMicros = DateTime.now().microsecondsSinceEpoch;
+      _team = _team
+          .where((tm) => !EventRoleEnum.isTeamEventRole(tm.role))
+          .toList()
+          .asMap()
+          .entries
+          .map((e) {
+            final tm = e.value;
+            if (tm.isSlot) return tm;
+            return tm.copyWith(
+              userId: 'slot_${nowMicros}_${e.key}',
+              name: 'Offene Stelle',
+              avatarUrl: '',
+              status: EventUserStatusEnum.open.name,
+              clearSwap: true,
+            );
+          })
+          .toList();
+    }
+
     // Doppelbesetzungen prüfen (inkl. anderer Flugschulen & Terminverschiebung)
-    if (_status != EventStatusEnum.canceled) {
+    if (_status != EventStatusEnum.canceled &&
+        _status != EventStatusEnum.draft) {
       // Sicherstellen, dass schulübergreifende Konflikte für den finalen Zeitraum aktuell sind
       final activeMemberIds = _team
           .where((tm) {
-            if (_isOpenSlot(tm)) return false;
+            if (!tm.hasAccount) return false;
+            if (EventRoleEnum.isTeamEventRole(tm.role)) return false;
             final st = _statusOf(tm);
             return st != EventUserStatusEnum.denied_user &&
                 st != EventUserStatusEnum.denied_flight_school &&
@@ -2079,13 +2814,13 @@ class _EventUpsertViewState extends State<EventUpsertView> {
       if (activeMemberIds.isNotEmpty) {
         final liveCross = await SecurityPrivacyService()
             .checkCrossSchoolConflicts(
-          flightSchoolId: fs.id,
-          userIds: activeMemberIds,
-          startTime: _start,
-          endTime: _end,
-          ignoreEventId: widget.initialEvent?.id,
-          otherSchoolsOnly: true,
-        );
+              flightSchoolId: fs.id,
+              userIds: activeMemberIds,
+              startTime: _start,
+              endTime: _end,
+              ignoreEventId: widget.initialEvent?.id,
+              otherSchoolsOnly: true,
+            );
         if (!mounted) return;
         _crossSchoolConflictsByUserId = {
           ..._crossSchoolConflictsByUserId,
@@ -2095,7 +2830,8 @@ class _EventUpsertViewState extends State<EventUpsertView> {
 
       final conflictLines = <String>[];
       for (final tm in _team) {
-        if (_isOpenSlot(tm)) continue;
+        if (!tm.hasAccount) continue;
+        if (EventRoleEnum.isTeamEventRole(tm.role)) continue;
         final st = _statusOf(tm);
         if (st == EventUserStatusEnum.denied_user ||
             st == EventUserStatusEnum.denied_flight_school ||
@@ -2119,8 +2855,9 @@ class _EventUpsertViewState extends State<EventUpsertView> {
               ? 'Durch das Verschieben dieses Events entstehen personelle Doppelbesetzungen. Die eingeteilten Personen werden zudem über die Terminänderung informiert. Möchtest du trotzdem speichern?'
               : 'Folgende eingeteilte Personen sind im gewählten Zeitraum bereits anderweitig verplant. Möchtest du das Event trotzdem so speichern?',
           conflicts: conflictLines,
-          confirmLabel:
-              dateChanged ? 'Trotzdem verschieben' : 'Trotzdem speichern',
+          confirmLabel: dateChanged
+              ? 'Trotzdem verschieben'
+              : 'Trotzdem speichern',
         );
         if (!confirmed || !mounted) return;
       }
@@ -2149,10 +2886,12 @@ class _EventUpsertViewState extends State<EventUpsertView> {
         planningPeriodId: matchedPeriod?.id,
         planningStage: matchedPeriod?.stage.value ?? 3,
         seriesId: widget.initialEvent?.seriesId,
-        previousStartTime:
-            dateChanged ? _origStart : widget.initialEvent?.previousStartTime,
-        previousEndTime:
-            dateChanged ? _origEnd : widget.initialEvent?.previousEndTime,
+        previousStartTime: dateChanged
+            ? _origStart
+            : widget.initialEvent?.previousStartTime,
+        previousEndTime: dateChanged
+            ? _origEnd
+            : widget.initialEvent?.previousEndTime,
       );
 
       await widget.onSave(event);
@@ -2199,8 +2938,8 @@ class _EventUpsertViewState extends State<EventUpsertView> {
             isEdit
                 ? "Event bearbeiten"
                 : (widget.duplicateFromEvent != null
-                    ? "Event kopieren"
-                    : "Neues Event"),
+                      ? "Event kopieren"
+                      : "Neues Event"),
           ),
           leading: IconButton(
             tooltip: 'Schließen',
@@ -2288,8 +3027,9 @@ class _EventUpsertViewState extends State<EventUpsertView> {
                                     ),
                                   )
                                 : FilledButton.tonal(
-                                    onPressed:
-                                        _saving ? null : _openTemplatePickerSheet,
+                                    onPressed: _saving
+                                        ? null
+                                        : _openTemplatePickerSheet,
                                     child: const Text('Wählen'),
                                   ),
                             onTap: _saving || _loadingTemplates
@@ -2323,25 +3063,44 @@ class _EventUpsertViewState extends State<EventUpsertView> {
                           ),
                           const SizedBox(width: 10),
                           Expanded(
-                            child: DropdownButtonFormField<EventStatusEnum>(
-                              initialValue: _status,
+                            child: InputDecorator(
                               decoration: const InputDecoration(
                                 labelText: "Status",
+                                contentPadding: EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 4,
+                                ),
                               ),
-                              items: EventStatusEnum.values
-                                  .map(
-                                    (s) => DropdownMenuItem(
-                                      value: s,
-                                      child: Text(s.label),
-                                    ),
-                                  )
-                                  .toList(),
-                              onChanged: (v) =>
-                                  setState(() => _status = v ?? _status),
+                              child: DropdownButtonHideUnderline(
+                                child: DropdownButton<EventStatusEnum>(
+                                  value: _status,
+                                  isExpanded: true,
+                                  items: EventStatusEnum.values
+                                      .map(
+                                        (s) => DropdownMenuItem(
+                                          value: s,
+                                          child: Text(s.label),
+                                        ),
+                                      )
+                                      .toList(),
+                                  onChanged: _saving
+                                      ? null
+                                      : (v) => _handleStatusChange(v),
+                                ),
+                              ),
                             ),
                           ),
                         ],
                       ),
+                      if (_status == EventStatusEnum.draft) ...[
+                        const SizedBox(height: 10),
+                        const _NoticeBanner(
+                          icon: Icons.visibility_off_outlined,
+                          color: Color(0xFF475569),
+                          text:
+                              'Entwurfsmodus: Dieses Event ist ausschließlich für Admins sichtbar (für das Team auch nicht ausgegraut). Schichtzuweisungen sind erst nach Umstellung auf „Geplant“ möglich.',
+                        ),
+                      ],
                       const SizedBox(height: 10),
                       // Automatische Saison- & Planungsstufen-Zuordnung anhand des Event-Datums
                       Builder(
@@ -2350,6 +3109,8 @@ class _EventUpsertViewState extends State<EventUpsertView> {
                           final stageColor = matched == null
                               ? AppTheme.successColor
                               : switch (matched.stage) {
+                                  PlanningStage.draft =>
+                                    const Color(0xFF475569),
                                   PlanningStage.availability =>
                                     AppTheme.stage1Color,
                                   PlanningStage.application =>
@@ -2394,7 +3155,10 @@ class _EventUpsertViewState extends State<EventUpsertView> {
                                       ),
                                       Text(
                                         matched != null
-                                            ? 'Gilt automatisch für Events im Zeitraum ${matched.dateRangeLabel}'
+                                            ? (matched.stage ==
+                                                    PlanningStage.draft
+                                                ? 'Zeitraum ${matched.dateRangeLabel} · Nur für Admins sichtbar (für das Team komplett ausgeblendet).'
+                                                : 'Gilt automatisch für Events im Zeitraum ${matched.dateRangeLabel}')
                                             : 'Die Planungsstufe richtet sich automatisch nach dem Event-Datum.',
                                         style: TextStyle(
                                           fontSize: 11.5,
@@ -2513,8 +3277,9 @@ class _EventUpsertViewState extends State<EventUpsertView> {
                       const SizedBox(height: 12),
                       Card(
                         elevation: 0,
-                        color: cs.surfaceContainerHighest
-                            .withValues(alpha: 0.45),
+                        color: cs.surfaceContainerHighest.withValues(
+                          alpha: 0.45,
+                        ),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(14),
                           side: BorderSide(color: cs.outlineVariant),
@@ -2555,15 +3320,65 @@ class _EventUpsertViewState extends State<EventUpsertView> {
                       const SizedBox(height: 18),
                       Row(
                         children: [
-                          const Expanded(
-                            child: Text(
-                              "Team-Zusammenstellung",
-                              style: TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w800,
-                              ),
+                          Expanded(
+                            child: Wrap(
+                              spacing: 8,
+                              runSpacing: 4,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                const Text(
+                                  "Team",
+                                  style: TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                                if (_team.isNotEmpty)
+                                  Builder(
+                                    builder: (_) {
+                                      final confirmedCount = _team
+                                          .where(
+                                            (t) =>
+                                                !t.isSlot &&
+                                                (_statusOf(t) ==
+                                                        EventUserStatusEnum
+                                                            .accepted_user ||
+                                                    _statusOf(t) ==
+                                                        EventUserStatusEnum
+                                                            .accepted_flight_school),
+                                          )
+                                          .length;
+                                      final allConfirmed =
+                                          confirmedCount == _team.length;
+                                      return StatusPill(
+                                        label:
+                                            '$confirmedCount/${_team.length} bestätigt',
+                                        foreground: allConfirmed
+                                            ? AppTheme.successColor
+                                            : AppTheme.warningColor,
+                                        background: allConfirmed
+                                            ? AppTheme.successBg
+                                            : AppTheme.warningBg,
+                                        fontSize: 11,
+                                      );
+                                    },
+                                  ),
+                              ],
                             ),
                           ),
+                          Tooltip(
+                            message: _status == EventStatusEnum.draft
+                                ? 'Teamevent im Entwurf nicht verfügbar'
+                                : 'Teamevent – Teammitglieder einladen',
+                            child: IconButton.filledTonal(
+                              onPressed:
+                                  (_saving || _status == EventStatusEnum.draft)
+                                  ? null
+                                  : _openTeamEventInviteDialog,
+                              icon: const Icon(Icons.groups_outlined, size: 20),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
                           FilledButton.tonalIcon(
                             onPressed: _saving ? null : _addTeamMemberDialog,
                             icon: const Icon(Icons.person_add, size: 18),
@@ -2577,7 +3392,9 @@ class _EventUpsertViewState extends State<EventUpsertView> {
                           child: Padding(
                             padding: const EdgeInsets.all(14),
                             child: Text(
-                              "Noch keine Team-Plätze angelegt. Tippe auf „Hinzufügen“.",
+                              _status == EventStatusEnum.draft
+                                  ? "Noch keine offenen Stellen angelegt. Tippe auf „Hinzufügen“."
+                                  : "Noch keine Team-Plätze angelegt. Tippe auf „Hinzufügen“ oder links auf das Team-Symbol für ein Teamevent.",
                               style: TextStyle(color: cs.onSurfaceVariant),
                             ),
                           ),
@@ -2586,10 +3403,14 @@ class _EventUpsertViewState extends State<EventUpsertView> {
                         ...List.generate(_team.length, (i) {
                           final tm = _team[i];
                           final st = _statusOf(tm);
-                          final avail = !_isOpenSlot(tm)
+                          final isTeamEventRow = EventRoleEnum.isTeamEventRole(
+                            tm.role,
+                          );
+                          final avail = tm.hasAccount
                               ? _availabilityStatusFor(tm.userId)
                               : null;
-                          final allConflicts = !_isOpenSlot(tm)
+                          final allConflicts =
+                              (tm.hasAccount && !isTeamEventRow)
                               ? _allConflictLabelsFor(tm.userId, fs)
                               : const <String>[];
                           final completion = tm.assignmentId != null
@@ -2602,12 +3423,27 @@ class _EventUpsertViewState extends State<EventUpsertView> {
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 ListTile(
-                                  leading: UserAvatar(
-                                    avatarUrl: _resolveAvatarUrl(tm, fs.members),
-                                    name: memberName,
-                                    radius: 20,
-                                    isOpenSlot: _isOpenSlot(tm),
-                                  ),
+                                  leading: tm.isGuest
+                                      ? CircleAvatar(
+                                          radius: 20,
+                                          backgroundColor: cs
+                                              .surfaceContainerHighest
+                                              .withValues(alpha: 0.8),
+                                          child: Icon(
+                                            Icons.badge_outlined,
+                                            size: 20,
+                                            color: cs.onSurfaceVariant,
+                                          ),
+                                        )
+                                      : UserAvatar(
+                                          avatarUrl: _resolveAvatarUrl(
+                                            tm,
+                                            fs.members,
+                                          ),
+                                          name: memberName,
+                                          radius: 20,
+                                          isOpenSlot: _isOpenSlot(tm),
+                                        ),
                                   title: Row(
                                     children: [
                                       Expanded(
@@ -2618,6 +3454,33 @@ class _EventUpsertViewState extends State<EventUpsertView> {
                                           ),
                                         ),
                                       ),
+                                      if (tm.isGuest)
+                                        Container(
+                                          margin: const EdgeInsets.only(
+                                            left: 6,
+                                          ),
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 7,
+                                            vertical: 2,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: cs.surfaceContainerHighest,
+                                            borderRadius: BorderRadius.circular(
+                                              8,
+                                            ),
+                                            border: Border.all(
+                                              color: cs.outlineVariant,
+                                            ),
+                                          ),
+                                          child: Text(
+                                            'ohne Account',
+                                            style: TextStyle(
+                                              fontSize: 10.5,
+                                              fontWeight: FontWeight.w600,
+                                              color: cs.onSurfaceVariant,
+                                            ),
+                                          ),
+                                        ),
                                       if (tm.hasOpenSwapRequest)
                                         Chip(
                                           label: const Text(
@@ -2630,8 +3493,9 @@ class _EventUpsertViewState extends State<EventUpsertView> {
                                         ),
                                       if (allConflicts.isNotEmpty)
                                         Padding(
-                                          padding:
-                                              const EdgeInsets.only(left: 4),
+                                          padding: const EdgeInsets.only(
+                                            left: 4,
+                                          ),
                                           child: Tooltip(
                                             message:
                                                 'Doppelbesetzung: ${allConflicts.join(', ')}',
@@ -2656,25 +3520,71 @@ class _EventUpsertViewState extends State<EventUpsertView> {
                                         ),
                                     ],
                                   ),
-                                  subtitle: Text(
-                                    () {
-                                      final period = tm.shortPeriodLabel(
-                                        _start,
-                                        _end,
-                                      );
-                                      final periodSuffix =
-                                          period != null ? ' · $period' : '';
-                                      return '${tm.roleLabel}$periodSuffix · ${st.label()}${_isPersisted(tm) ? "" : " (neu)"}';
-                                    }(),
+                                  subtitle: Padding(
+                                    padding: const EdgeInsets.only(top: 3),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          () {
+                                            final period = tm.shortPeriodLabel(
+                                              _start,
+                                              _end,
+                                            );
+                                            return period != null
+                                                ? '${tm.roleLabel} · $period'
+                                                : tm.roleLabel;
+                                          }(),
+                                          style: TextStyle(
+                                            fontSize: 12.5,
+                                            color: cs.onSurfaceVariant,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 5),
+                                        Builder(
+                                          builder: (_) {
+                                            final (stFg, stBg, stIcon) =
+                                                _teamStatusPillStyle(tm, st);
+                                            return Wrap(
+                                              spacing: 6,
+                                              runSpacing: 4,
+                                              crossAxisAlignment:
+                                                  WrapCrossAlignment.center,
+                                              children: [
+                                                StatusPill(
+                                                  icon: stIcon,
+                                                  label: st.label(),
+                                                  foreground: stFg,
+                                                  background: stBg,
+                                                  fontSize: 11,
+                                                ),
+                                                if (!_isPersisted(tm))
+                                                  StatusPill(
+                                                    label: 'neu',
+                                                    foreground: cs.primary,
+                                                    background: cs
+                                                        .primaryContainer
+                                                        .withValues(
+                                                          alpha: 0.55,
+                                                        ),
+                                                    fontSize: 10.5,
+                                                  ),
+                                              ],
+                                            );
+                                          },
+                                        ),
+                                      ],
+                                    ),
                                   ),
                                   trailing: const Icon(Icons.edit_outlined),
                                   onTap: _saving
                                       ? null
                                       : () => _openTeamEditDialog(
-                                            index: i,
-                                            tm: tm,
-                                            members: fs.members,
-                                          ),
+                                          index: i,
+                                          tm: tm,
+                                          members: fs.members,
+                                        ),
                                 ),
                                 if (completion != null)
                                   Padding(
@@ -2690,21 +3600,22 @@ class _EventUpsertViewState extends State<EventUpsertView> {
                                         avatar: Icon(
                                           completion.isSigned
                                               ? (completion.isComplete
-                                                  ? Icons.verified
-                                                  : Icons.warning_amber_rounded)
+                                                    ? Icons.verified
+                                                    : Icons
+                                                          .warning_amber_rounded)
                                               : Icons.checklist,
                                           size: 16,
                                           color: completion.isSigned
                                               ? (completion.isComplete
-                                                  ? AppTheme.successColor
-                                                  : AppTheme.warningColor)
+                                                    ? AppTheme.successColor
+                                                    : AppTheme.warningColor)
                                               : AppTheme.infoColor,
                                         ),
                                         label: Text(
                                           completion.isSigned
                                               ? (completion.isComplete
-                                                  ? 'Checkliste unterschrieben (${completion.checkedCount}/${completion.totalCount})'
-                                                  : 'Unterschrieben mit offenen Punkten (${completion.checkedCount}/${completion.totalCount})')
+                                                    ? 'Checkliste unterschrieben (${completion.checkedCount}/${completion.totalCount})'
+                                                    : 'Unterschrieben mit offenen Punkten (${completion.checkedCount}/${completion.totalCount})')
                                               : 'Checkliste in Bearbeitung (${completion.checkedCount}/${completion.totalCount})',
                                           style: const TextStyle(fontSize: 12),
                                         ),
@@ -2791,7 +3702,9 @@ class _DateTimeTileButton extends StatelessWidget {
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(12),
             border: Border.all(
-              color: locked ? cs.primary.withValues(alpha: 0.45) : cs.outlineVariant,
+              color: locked
+                  ? cs.primary.withValues(alpha: 0.45)
+                  : cs.outlineVariant,
             ),
           ),
           child: Row(
@@ -2966,10 +3879,7 @@ class _DateTimePickerSheet extends StatefulWidget {
   final DateTime initial;
   final String title;
 
-  const _DateTimePickerSheet({
-    required this.initial,
-    required this.title,
-  });
+  const _DateTimePickerSheet({required this.initial, required this.title});
 
   @override
   State<_DateTimePickerSheet> createState() => _DateTimePickerSheetState();
@@ -3133,10 +4043,17 @@ class _DateTimePickerSheetState extends State<_DateTimePickerSheet> {
                   ),
                   const SizedBox(width: 4),
                   ActionChip(
-                    label: const Text('Heute', style: TextStyle(fontSize: 11.5)),
+                    label: const Text(
+                      'Heute',
+                      style: TextStyle(fontSize: 11.5),
+                    ),
                     visualDensity: VisualDensity.compact,
                     onPressed: () => setState(() {
-                      _pickedDate = DateTime(today.year, today.month, today.day);
+                      _pickedDate = DateTime(
+                        today.year,
+                        today.month,
+                        today.day,
+                      );
                       _visibleMonth = DateTime(today.year, today.month, 1);
                     }),
                   ),
@@ -3174,9 +4091,7 @@ class _DateTimePickerSheetState extends State<_DateTimePickerSheet> {
                       child: Padding(
                         padding: const EdgeInsets.all(2),
                         child: Material(
-                          color: isSelected
-                              ? cs.primary
-                              : Colors.transparent,
+                          color: isSelected ? cs.primary : Colors.transparent,
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(10),
                             side: isToday && !isSelected
@@ -3189,7 +4104,11 @@ class _DateTimePickerSheetState extends State<_DateTimePickerSheet> {
                               _pickedDate = day;
                               if (day.month != _visibleMonth.month ||
                                   day.year != _visibleMonth.year) {
-                                _visibleMonth = DateTime(day.year, day.month, 1);
+                                _visibleMonth = DateTime(
+                                  day.year,
+                                  day.month,
+                                  1,
+                                );
                               }
                             }),
                             child: SizedBox(
@@ -3205,9 +4124,10 @@ class _DateTimePickerSheetState extends State<_DateTimePickerSheet> {
                                     color: isSelected
                                         ? cs.onPrimary
                                         : (inMonth
-                                            ? cs.onSurface
-                                            : cs.onSurfaceVariant
-                                                .withValues(alpha: 0.45)),
+                                              ? cs.onSurface
+                                              : cs.onSurfaceVariant.withValues(
+                                                  alpha: 0.45,
+                                                )),
                                   ),
                                 ),
                               ),
@@ -3222,10 +4142,7 @@ class _DateTimePickerSheetState extends State<_DateTimePickerSheet> {
               const Divider(height: 16),
               const Text(
                 'Uhrzeit (24h)',
-                style: TextStyle(
-                  fontWeight: FontWeight.w700,
-                  fontSize: 13,
-                ),
+                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
               ),
               const SizedBox(height: 8),
               Row(
@@ -3249,7 +4166,9 @@ class _DateTimePickerSheetState extends State<_DateTimePickerSheet> {
                             24,
                             (h) => DropdownMenuItem(
                               value: h,
-                              child: Text('${h.toString().padLeft(2, '0')} Uhr'),
+                              child: Text(
+                                '${h.toString().padLeft(2, '0')} Uhr',
+                              ),
                             ),
                           ),
                           onChanged: (v) {

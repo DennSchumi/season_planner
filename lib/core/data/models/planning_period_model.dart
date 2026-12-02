@@ -1,4 +1,5 @@
 enum PlanningStage {
+  draft(0, 'Stufe 0 – Entwurf'),
   availability(1, 'Stufe 1 – Verfügbarkeit'),
   application(2, 'Stufe 2 – Bewerbung'),
   production(3, 'Stufe 3 – Produktion');
@@ -7,8 +8,12 @@ enum PlanningStage {
   final String label;
   const PlanningStage(this.value, this.label);
 
+  bool get isDraft => this == PlanningStage.draft;
+
   String get shortLabel {
     switch (this) {
+      case PlanningStage.draft:
+        return 'Stufe 0: Entwurf';
       case PlanningStage.availability:
         return 'Stufe 1: Verfügbarkeit';
       case PlanningStage.application:
@@ -20,6 +25,8 @@ enum PlanningStage {
 
   static PlanningStage fromInt(int? v) {
     switch (v) {
+      case 0:
+        return PlanningStage.draft;
       case 1:
         return PlanningStage.availability;
       case 2:

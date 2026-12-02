@@ -14,6 +14,7 @@ import 'package:season_planner/core/widgets/user_avatar.dart';
 import 'package:season_planner/core/widgets/ux_components.dart';
 import 'package:season_planner/fsAdmin/data/models/flight_school_model_flight_school_view.dart';
 import 'package:season_planner/fsAdmin/data/models/user_summary_flight_school_view.dart';
+import 'package:season_planner/fsAdmin/services/flight_school_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Öffnet die Admin-Jahrestabelle im Browser-Vollbildmodus (ohne Sidebar/AppBar).
@@ -57,14 +58,12 @@ Future<int?> openAdminYearTableFullscreen(
                   onEventTap: (ev) => onEventTap(ctx, ev),
                   onCreateEventForDay: (d) => onCreateEventForDay(ctx, d),
                   onSaveEvent: onSaveEvent,
-                  onAdminAssignTandem:
-                      onAdminAssignTandem == null
-                          ? null
-                          : (d) => onAdminAssignTandem(ctx, d),
-                  onManageTandemDemand:
-                      onManageTandemDemand == null
-                          ? null
-                          : (d) => onManageTandemDemand(ctx, d),
+                  onAdminAssignTandem: onAdminAssignTandem == null
+                      ? null
+                      : (d) => onAdminAssignTandem(ctx, d),
+                  onManageTandemDemand: onManageTandemDemand == null
+                      ? null
+                      : (d) => onManageTandemDemand(ctx, d),
                   onDecideTandemDuty: onDecideTandemDuty,
                   onDeleteTandemDuty: onDeleteTandemDuty,
                   initialYear: initialYear,
@@ -77,8 +76,8 @@ Future<int?> openAdminYearTableFullscreen(
           ),
         );
       },
-      transitionsBuilder:
-          (_, anim, __, child) => FadeTransition(opacity: anim, child: child),
+      transitionsBuilder: (_, anim, __, child) =>
+          FadeTransition(opacity: anim, child: child),
     ),
   );
 }
@@ -360,10 +359,9 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
 
   void _setZoom(int idx) {
     if (idx == _zoomIdx) return;
-    final currentDay =
-        _bodyHScroll.hasClients
-            ? (_bodyHScroll.offset / _colW).round().clamp(0, _days.length - 1)
-            : 0;
+    final currentDay = _bodyHScroll.hasClients
+        ? (_bodyHScroll.offset / _colW).round().clamp(0, _days.length - 1)
+        : 0;
     setState(() => _zoomIdx = idx);
     _savePrefInt(_kPrefZoom, idx);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -492,10 +490,9 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
             >{};
         for (var tIdx = 0; tIdx < ev.team.length; tIdx++) {
           final tm = ev.team[tIdx];
-          final label =
-              tm.roleLabel.trim().isNotEmpty
-                  ? tm.roleLabel.trim()
-                  : (tm.role.trim().isNotEmpty ? tm.role.trim() : 'Team');
+          final label = tm.roleLabel.trim().isNotEmpty
+              ? tm.roleLabel.trim()
+              : (tm.role.trim().isNotEmpty ? tm.role.trim() : 'Team');
           final norm = label.toLowerCase();
           displayRoleByNorm.putIfAbsent(norm, () => label);
 
@@ -515,7 +512,10 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
           ));
 
           // Für Matrix & Konfliktprüfung nur den tatsächlichen Teilzeitraum zählen
-          if (ev.status != EventStatusEnum.canceled && !tm.isSlot) {
+          if (ev.status != EventStatusEnum.canceled &&
+              ev.status != EventStatusEnum.draft &&
+              tm.hasAccount &&
+              !EventRoleEnum.isTeamEventRole(tm.role)) {
             final st = tm.statusEnum;
             final active =
                 st == EventUserStatusEnum.accepted_user ||
@@ -544,20 +544,56 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
 
         for (final entry in slotsByRole.entries) {
           final norm = entry.key;
-          final items =
-              entry.value..sort((a, b) {
-                final c = a.tmStart.compareTo(b.tmStart);
-                return c != 0 ? c : a.tmEnd.compareTo(b.tmEnd);
-              });
+          final items = entry.value
+            ..sort((a, b) {
+              final c = a.tmStart.compareTo(b.tmStart);
+              return c != 0 ? c : a.tmEnd.compareTo(b.tmEnd);
+            });
           final tracks = tracksByRole.putIfAbsent(norm, () => []);
+
+          // Teamevent-Einladungen in einer kompakten Summenzeile pro Event bündeln
+          if (EventRoleEnum.isTeamEventRole(norm) && items.isNotEmpty) {
+            final summaryCell = _RoleSlotCell(
+              event: ev,
+              member: items.first.tm,
+              teamIndex: items.first.teamIndex,
+              canonicalUserId: '',
+              startIdx: sIdx,
+              endIdx: eIdx,
+              teamEventSummaryMembers: items.map((x) => x.tm).toList(),
+            );
+            List<_RoleSlotCell?>? targetTrack;
+            for (final tr in tracks) {
+              bool free = true;
+              for (var d = sIdx; d <= eIdx; d++) {
+                if (tr[d] != null) {
+                  free = false;
+                  break;
+                }
+              }
+              if (free) {
+                targetTrack = tr;
+                break;
+              }
+            }
+            if (targetTrack == null) {
+              targetTrack = List<_RoleSlotCell?>.filled(dayCount, null);
+              tracks.add(targetTrack);
+            }
+            for (var d = sIdx; d <= eIdx; d++) {
+              targetTrack[d] = summaryCell;
+            }
+            continue;
+          }
 
           for (final item in items) {
             final cell = _RoleSlotCell(
               event: ev,
               member: item.tm,
               teamIndex: item.teamIndex,
-              canonicalUserId:
-                  item.tm.isSlot ? '' : canonicalMemberId(item.tm.userId),
+              canonicalUserId: item.tm.hasAccount
+                  ? canonicalMemberId(item.tm.userId)
+                  : '',
               startIdx: item.tmStart,
               endIdx: item.tmEnd,
             );
@@ -588,21 +624,22 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
       }
 
       // Rollen sortieren: erst gemäß fs.teamRoles, dann alphabetisch
-      final sortedNorms =
-          tracksByRole.keys.toList()..sort((a, b) {
-            final oa = schoolRoleOrder[a] ?? 9999;
-            final ob = schoolRoleOrder[b] ?? 9999;
-            if (oa != ob) return oa.compareTo(ob);
-            return a.compareTo(b);
-          });
+      final sortedNorms = tracksByRole.keys.toList()
+        ..sort((a, b) {
+          final oa = schoolRoleOrder[a] ?? 9999;
+          final ob = schoolRoleOrder[b] ?? 9999;
+          if (oa != ob) return oa.compareTo(ob);
+          return a.compareTo(b);
+        });
 
       final roleRows = <_LaneRoleRowData>[];
       for (final norm in sortedNorms) {
         final tracks = tracksByRole[norm] ?? const [];
         final baseLabel = displayRoleByNorm[norm] ?? norm;
         for (var tIdx = 0; tIdx < tracks.length; tIdx++) {
-          final rowLabel =
-              tracks.length > 1 ? '$baseLabel ${tIdx + 1}' : baseLabel;
+          final rowLabel = tracks.length > 1
+              ? '$baseLabel ${tIdx + 1}'
+              : baseLabel;
           roleRows.add(
             _LaneRoleRowData(
               label: rowLabel,
@@ -737,20 +774,19 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
     // Aktive Teammitglieder (alphabetisch, optional nach Rolle gefiltert)
     final members =
         fs.members.where((m) {
-            if (_matrixRoleFilter == null || _matrixRoleFilter!.isEmpty)
-              return true;
-            final target = _matrixRoleFilter!.toLowerCase();
-            return m.roles.any(
-              (r) =>
-                  r.toLowerCase() == target ||
-                  EventRoleEnum.displayLabel(r).toLowerCase() == target,
-            );
-          }).toList()
-          ..sort(
-            (a, b) => a.displayName.toLowerCase().compareTo(
-              b.displayName.toLowerCase(),
-            ),
+          if (_matrixRoleFilter == null || _matrixRoleFilter!.isEmpty)
+            return true;
+          final target = _matrixRoleFilter!.toLowerCase();
+          return m.roles.any(
+            (r) =>
+                r.toLowerCase() == target ||
+                EventRoleEnum.displayLabel(r).toLowerCase() == target,
           );
+        }).toList()..sort(
+          (a, b) => a.displayName.toLowerCase().compareTo(
+            b.displayName.toLowerCase(),
+          ),
+        );
 
     // 5) Flache Zeilenliste (garantiert 100 % identische Pixel-Höhe links & rechts)
     final rows = <_TableRowSpec>[];
@@ -819,26 +855,24 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
     if (selStartDay == evStartDay && selEndDay == evEndDay) {
       return (start: null, end: null);
     }
-    final start =
-        selStartDay == evStartDay
-            ? ev.startTime
-            : DateTime(
-              selStartDay.year,
-              selStartDay.month,
-              selStartDay.day,
-              ev.startTime.hour,
-              ev.startTime.minute,
-            );
-    var end =
-        selEndDay == evEndDay
-            ? ev.endTime
-            : DateTime(
-              selEndDay.year,
-              selEndDay.month,
-              selEndDay.day,
-              ev.endTime.hour,
-              ev.endTime.minute,
-            );
+    final start = selStartDay == evStartDay
+        ? ev.startTime
+        : DateTime(
+            selStartDay.year,
+            selStartDay.month,
+            selStartDay.day,
+            ev.startTime.hour,
+            ev.startTime.minute,
+          );
+    var end = selEndDay == evEndDay
+        ? ev.endTime
+        : DateTime(
+            selEndDay.year,
+            selEndDay.month,
+            selEndDay.day,
+            ev.endTime.hour,
+            ev.endTime.minute,
+          );
     if (!end.isAfter(start)) {
       end = DateTime(selEndDay.year, selEndDay.month, selEndDay.day, 23, 59);
     }
@@ -849,10 +883,9 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
     final fs = widget.flightSchool;
     final ev = cell.event;
     final currentTm = cell.member;
-    final roleName =
-        currentTm.role.trim().isNotEmpty
-            ? currentTm.role.trim()
-            : currentTm.roleLabel;
+    final roleName = currentTm.role.trim().isNotEmpty
+        ? currentTm.role.trim()
+        : currentTm.roleLabel;
 
     final evStartDay = _dateOnly(ev.startTime);
     final evEndDay = _dateOnly(ev.endTime);
@@ -880,10 +913,9 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
     final origSlotEndDay = clampToEv(currentTm.effectiveEnd(ev.endTime));
 
     DateTime selStartDay = origSlotStartDay;
-    DateTime selEndDay =
-        origSlotEndDay.isBefore(origSlotStartDay)
-            ? origSlotStartDay
-            : origSlotEndDay;
+    DateTime selEndDay = origSlotEndDay.isBefore(origSlotStartDay)
+        ? origSlotStartDay
+        : origSlotEndDay;
     bool editingPeriod = false;
     bool keepRemainder = true;
 
@@ -939,7 +971,7 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
 
         // Nur dann als Doppelbesetzung im selben Event werten, wenn sich die Zeiträume überschneiden
         final alreadyInSameEvent = ev.team.asMap().entries.any((e) {
-          if (e.key == cell.teamIndex || e.value.isSlot) return false;
+          if (e.key == cell.teamIndex || !e.value.hasAccount) return false;
           final samePerson =
               e.value.userId == m.id ||
               (m.userRowId.isNotEmpty && e.value.userId == m.userRowId);
@@ -955,10 +987,9 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
             hasRole: hasRole,
             isAvailable: hasAvail && !hasBlackout,
             isBlackout: hasBlackout,
-            conflictText:
-                alreadyInSameEvent
-                    ? 'Im selben Event zeitgleich eingeteilt'
-                    : conflict,
+            conflictText: alreadyInSameEvent
+                ? 'Im selben Event zeitgleich eingeteilt'
+                : conflict,
           ),
         );
       }
@@ -987,7 +1018,11 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
       return list;
     }
 
-    EventUserStatusEnum assignMode = EventUserStatusEnum.accepted_flight_school;
+    String assignTab = currentTm.isGuest ? 'guest' : 'direct';
+    final guestNameCtrl = TextEditingController(
+      text: currentTm.isGuest ? currentTm.name.trim() : '',
+    );
+    final usedGuestNames = FlightSchoolService.collectUsedGuestNames(fs.events);
     bool showAllRoles = computeCandidates(
       selStartDay,
       selEndDay,
@@ -1001,10 +1036,9 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
           builder: (ctx, setLocal) {
             final cs = Theme.of(ctx).colorScheme;
             final candidates = computeCandidates(selStartDay, selEndDay);
-            final filtered =
-                showAllRoles
-                    ? candidates
-                    : candidates.where((c) => c.hasRole).toList();
+            final filtered = showAllRoles
+                ? candidates
+                : candidates.where((c) => c.hasRole).toList();
             final dateLabel =
                 '${ev.startTime.day.toString().padLeft(2, '0')}.${ev.startTime.month.toString().padLeft(2, '0')}. – ${ev.endTime.day.toString().padLeft(2, '0')}.${ev.endTime.month.toString().padLeft(2, '0')}.${ev.endTime.year}';
             final isFullEventRange =
@@ -1023,13 +1057,12 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
                   selStartDay: selStartDay,
                   selEndDay: selEndDay,
                 );
-                final updatedPrimary =
-                    ts.start == null
-                        ? nextTm.copyWith(clearPeriod: true)
-                        : nextTm.copyWith(
-                          assignmentStart: ts.start,
-                          assignmentEnd: ts.end,
-                        );
+                final updatedPrimary = ts.start == null
+                    ? nextTm.copyWith(clearPeriod: true)
+                    : nextTm.copyWith(
+                        assignmentStart: ts.start,
+                        assignmentEnd: ts.end,
+                      );
 
                 final nextTeam = List<TeamMember>.from(ev.team);
                 if (cell.teamIndex >= 0 && cell.teamIndex < nextTeam.length) {
@@ -1048,10 +1081,16 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
                       selStartDay: remStart,
                       selEndDay: remEnd,
                     );
+                    final isSameAssignee =
+                        (currentTm.hasAccount &&
+                            nextTm.hasAccount &&
+                            currentTm.userId == nextTm.userId) ||
+                        (currentTm.isGuest &&
+                            nextTm.isGuest &&
+                            currentTm.name.trim().toLowerCase() ==
+                                nextTm.name.trim().toLowerCase());
                     final keepPreviousPerson =
-                        !currentTm.isSlot &&
-                        !nextTm.isSlot &&
-                        currentTm.userId != nextTm.userId;
+                        !currentTm.isSlot && !nextTm.isSlot && !isSameAssignee;
                     if (keepPreviousPerson) {
                       return currentTm.copyWith(
                         clearAssignmentId: true,
@@ -1140,19 +1179,19 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
                           ),
                           IconButton(
                             tooltip: 'Event vollständig bearbeiten',
-                            onPressed:
-                                saving
-                                    ? null
-                                    : () {
-                                      Navigator.of(ctx).pop();
-                                      widget.onEventTap(ev);
-                                    },
+                            onPressed: saving
+                                ? null
+                                : () {
+                                    Navigator.of(ctx).pop();
+                                    widget.onEventTap(ev);
+                                  },
                             icon: const Icon(Icons.edit_outlined, size: 19),
                           ),
                           IconButton(
                             tooltip: 'Schließen',
-                            onPressed:
-                                saving ? null : () => Navigator.of(ctx).pop(),
+                            onPressed: saving
+                                ? null
+                                : () => Navigator.of(ctx).pop(),
                             icon: const Icon(Icons.close_rounded, size: 20),
                           ),
                         ],
@@ -1176,10 +1215,9 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
                                 Icon(
                                   Icons.date_range_outlined,
                                   size: 16,
-                                  color:
-                                      isFullEventRange
-                                          ? cs.onSurfaceVariant
-                                          : AppTheme.primaryColor,
+                                  color: isFullEventRange
+                                      ? cs.onSurfaceVariant
+                                      : AppTheme.primaryColor,
                                 ),
                                 const SizedBox(width: 7),
                                 Expanded(
@@ -1190,10 +1228,9 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
                                     style: TextStyle(
                                       fontSize: 12.5,
                                       fontWeight: FontWeight.w700,
-                                      color:
-                                          isFullEventRange
-                                              ? cs.onSurface
-                                              : AppTheme.primaryColor,
+                                      color: isFullEventRange
+                                          ? cs.onSurface
+                                          : AppTheme.primaryColor,
                                     ),
                                   ),
                                 ),
@@ -1205,13 +1242,11 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
                                       vertical: 4,
                                     ),
                                   ),
-                                  onPressed:
-                                      saving
-                                          ? null
-                                          : () => setLocal(
-                                            () =>
-                                                editingPeriod = !editingPeriod,
-                                          ),
+                                  onPressed: saving
+                                      ? null
+                                      : () => setLocal(
+                                          () => editingPeriod = !editingPeriod,
+                                        ),
                                   icon: Icon(
                                     editingPeriod
                                         ? Icons.expand_less_rounded
@@ -1246,20 +1281,19 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
                                           value: selStartDay,
                                           isDense: true,
                                           isExpanded: true,
-                                          items:
-                                              evDays
-                                                  .map(
-                                                    (d) => DropdownMenuItem(
-                                                      value: d,
-                                                      child: Text(
-                                                        _fmtShortDay(d),
-                                                        style: const TextStyle(
-                                                          fontSize: 12.5,
-                                                        ),
-                                                      ),
+                                          items: evDays
+                                              .map(
+                                                (d) => DropdownMenuItem(
+                                                  value: d,
+                                                  child: Text(
+                                                    _fmtShortDay(d),
+                                                    style: const TextStyle(
+                                                      fontSize: 12.5,
                                                     ),
-                                                  )
-                                                  .toList(),
+                                                  ),
+                                                ),
+                                              )
+                                              .toList(),
                                           onChanged: (d) {
                                             if (d == null) return;
                                             setLocal(() {
@@ -1291,26 +1325,22 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
                                           value: selEndDay,
                                           isDense: true,
                                           isExpanded: true,
-                                          items:
-                                              evDays
-                                                  .where(
-                                                    (d) =>
-                                                        !d.isBefore(
-                                                          selStartDay,
-                                                        ),
-                                                  )
-                                                  .map(
-                                                    (d) => DropdownMenuItem(
-                                                      value: d,
-                                                      child: Text(
-                                                        _fmtShortDay(d),
-                                                        style: const TextStyle(
-                                                          fontSize: 12.5,
-                                                        ),
-                                                      ),
+                                          items: evDays
+                                              .where(
+                                                (d) => !d.isBefore(selStartDay),
+                                              )
+                                              .map(
+                                                (d) => DropdownMenuItem(
+                                                  value: d,
+                                                  child: Text(
+                                                    _fmtShortDay(d),
+                                                    style: const TextStyle(
+                                                      fontSize: 12.5,
                                                     ),
-                                                  )
-                                                  .toList(),
+                                                  ),
+                                                ),
+                                              )
+                                              .toList(),
                                           onChanged: (d) {
                                             if (d == null) return;
                                             setLocal(() => selEndDay = d);
@@ -1325,11 +1355,10 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
                                       tooltip:
                                           'Auf gesamtes Event zurücksetzen',
                                       visualDensity: VisualDensity.compact,
-                                      onPressed:
-                                          () => setLocal(() {
-                                            selStartDay = evStartDay;
-                                            selEndDay = evEndDay;
-                                          }),
+                                      onPressed: () => setLocal(() {
+                                        selStartDay = evStartDay;
+                                        selEndDay = evEndDay;
+                                      }),
                                       icon: const Icon(
                                         Icons.restart_alt_rounded,
                                         size: 19,
@@ -1345,10 +1374,8 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
                                   controlAffinity:
                                       ListTileControlAffinity.leading,
                                   value: keepRemainder,
-                                  onChanged:
-                                      (v) => setLocal(
-                                        () => keepRemainder = v ?? true,
-                                      ),
+                                  onChanged: (v) =>
+                                      setLocal(() => keepRemainder = v ?? true),
                                   title: const Text(
                                     'Übrige Tage als eigene Position behalten',
                                     style: TextStyle(fontSize: 12),
@@ -1369,7 +1396,7 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
                           crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
                             Text(
-                              'Aktuell: ${currentTm.name.isNotEmpty ? currentTm.name : fs.resolveMemberName(currentTm.userId)}',
+                              'Aktuell: ${currentTm.name.isNotEmpty ? currentTm.name : fs.resolveMemberName(currentTm.userId)}${currentTm.isGuest ? ' (ohne Account)' : ''}',
                               style: const TextStyle(
                                 fontWeight: FontWeight.w700,
                                 fontSize: 13,
@@ -1377,10 +1404,9 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
                             ),
                             if (rangeChanged)
                               FilledButton.tonalIcon(
-                                onPressed:
-                                    saving
-                                        ? null
-                                        : () => applyTeamMember(currentTm),
+                                onPressed: saving
+                                    ? null
+                                    : () => applyTeamMember(currentTm),
                                 icon: const Icon(
                                   Icons.date_range_outlined,
                                   size: 16,
@@ -1390,18 +1416,16 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
                             if (currentTm.statusEnum ==
                                 EventUserStatusEnum.pending_flight_school)
                               FilledButton.tonalIcon(
-                                onPressed:
-                                    saving
-                                        ? null
-                                        : () => applyTeamMember(
-                                          currentTm.copyWith(
-                                            status:
-                                                EventUserStatusEnum
-                                                    .accepted_flight_school
-                                                    .name,
-                                            clearSwap: true,
-                                          ),
+                                onPressed: saving
+                                    ? null
+                                    : () => applyTeamMember(
+                                        currentTm.copyWith(
+                                          status: EventUserStatusEnum
+                                              .accepted_flight_school
+                                              .name,
+                                          clearSwap: true,
                                         ),
+                                      ),
                                 icon: const Icon(Icons.check, size: 16),
                                 label: const Text('Bewerbung bestätigen'),
                               ),
@@ -1409,18 +1433,17 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
                               style: OutlinedButton.styleFrom(
                                 foregroundColor: AppTheme.dangerColor,
                               ),
-                              onPressed:
-                                  saving
-                                      ? null
-                                      : () => applyTeamMember(
-                                        currentTm.copyWith(
-                                          userId: '',
-                                          name: '',
-                                          avatarUrl: '',
-                                          status: EventUserStatusEnum.open.name,
-                                          clearSwap: true,
-                                        ),
+                              onPressed: saving
+                                  ? null
+                                  : () => applyTeamMember(
+                                      currentTm.copyWith(
+                                        userId: '',
+                                        name: '',
+                                        avatarUrl: '',
+                                        status: EventUserStatusEnum.open.name,
+                                        clearSwap: true,
                                       ),
+                                    ),
                               icon: const Icon(
                                 Icons.person_remove_outlined,
                                 size: 16,
@@ -1431,49 +1454,163 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
                         ),
                       ),
 
-                    // Zuteilungsmodus (Direkt einteilen vs. Anfragen)
+                    // Zuteilungsmodus (Direkt einteilen vs. Anfragen vs. Name ohne Account)
                     Padding(
                       padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
                       child: Row(
                         children: [
                           Expanded(
-                            child: SegmentedButton<EventUserStatusEnum>(
+                            child: SegmentedButton<String>(
                               showSelectedIcon: false,
                               style: const ButtonStyle(
                                 visualDensity: VisualDensity.compact,
                               ),
                               segments: const [
                                 ButtonSegment(
-                                  value:
-                                      EventUserStatusEnum
-                                          .accepted_flight_school,
+                                  value: 'direct',
                                   label: Text(
-                                    'Direkt einteilen',
+                                    'Direkt',
                                     style: TextStyle(fontSize: 12),
                                   ),
                                 ),
                                 ButtonSegment(
-                                  value: EventUserStatusEnum.pending_user,
+                                  value: 'request',
                                   label: Text(
                                     'Anfragen',
                                     style: TextStyle(fontSize: 12),
                                   ),
                                 ),
+                                ButtonSegment(
+                                  value: 'guest',
+                                  label: Text(
+                                    'Ohne Account',
+                                    style: TextStyle(fontSize: 12),
+                                  ),
+                                ),
                               ],
-                              selected: {assignMode},
-                              onSelectionChanged:
-                                  (s) => setLocal(() => assignMode = s.first),
+                              selected: {assignTab},
+                              onSelectionChanged: (s) =>
+                                  setLocal(() => assignTab = s.first),
                             ),
                           ),
                         ],
                       ),
                     ),
 
-                    // Kandidatenliste
-                    Flexible(
-                      child:
-                          filtered.isEmpty
-                              ? Padding(
+                    if (assignTab == 'guest')
+                      Flexible(
+                        child: SingleChildScrollView(
+                          padding: const EdgeInsets.fromLTRB(16, 6, 16, 16),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              TextField(
+                                controller: guestNameCtrl,
+                                enabled: !saving,
+                                textCapitalization: TextCapitalization.words,
+                                decoration: const InputDecoration(
+                                  labelText: 'Vor- oder Vor- & Nachname',
+                                  hintText: 'z. B. Max oder Max Mustermann',
+                                  prefixIcon: Icon(Icons.badge_outlined),
+                                ),
+                                onChanged: (_) => setLocal(() {}),
+                                onSubmitted: (_) {
+                                  final gName = guestNameCtrl.text.trim();
+                                  if (gName.isEmpty || saving) return;
+                                  applyTeamMember(
+                                    currentTm.copyWith(
+                                      userId: '',
+                                      name: gName,
+                                      avatarUrl: '',
+                                      status: EventUserStatusEnum
+                                          .accepted_flight_school
+                                          .name,
+                                      clearSwap: true,
+                                    ),
+                                  );
+                                },
+                              ),
+                              if (usedGuestNames.isNotEmpty) ...[
+                                const SizedBox(height: 10),
+                                Text(
+                                  'Bereits verwendete Namen:',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: cs.onSurfaceVariant,
+                                  ),
+                                ),
+                                const SizedBox(height: 5),
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 4,
+                                  children: usedGuestNames.map((n) {
+                                    final isSel =
+                                        guestNameCtrl.text
+                                            .trim()
+                                            .toLowerCase() ==
+                                        n.toLowerCase();
+                                    return ChoiceChip(
+                                      label: Text(
+                                        n,
+                                        style: const TextStyle(fontSize: 12),
+                                      ),
+                                      selected: isSel,
+                                      visualDensity: VisualDensity.compact,
+                                      onSelected: saving
+                                          ? null
+                                          : (_) => setLocal(() {
+                                              guestNameCtrl.text = n;
+                                              guestNameCtrl.selection =
+                                                  TextSelection.collapsed(
+                                                    offset: n.length,
+                                                  );
+                                            }),
+                                    );
+                                  }).toList(),
+                                ),
+                              ],
+                              const SizedBox(height: 10),
+                              Text(
+                                'Die Stelle gilt als besetzt und wird beim späteren Beitritt automatisch zur Verknüpfung vorgeschlagen.',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: cs.onSurfaceVariant,
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                              FilledButton.icon(
+                                onPressed:
+                                    (saving ||
+                                        guestNameCtrl.text.trim().isEmpty)
+                                    ? null
+                                    : () => applyTeamMember(
+                                        currentTm.copyWith(
+                                          userId: '',
+                                          name: guestNameCtrl.text.trim(),
+                                          avatarUrl: '',
+                                          status: EventUserStatusEnum
+                                              .accepted_flight_school
+                                              .name,
+                                          clearSwap: true,
+                                        ),
+                                      ),
+                                icon: const Icon(
+                                  Icons.person_add_alt_1_outlined,
+                                  size: 18,
+                                ),
+                                label: const Text('Ohne Account einteilen'),
+                              ),
+                            ],
+                          ),
+                        ),
+                      )
+                    else ...[
+                      // Kandidatenliste
+                      Flexible(
+                        child: filtered.isEmpty
+                            ? Padding(
                                 padding: const EdgeInsets.all(24),
                                 child: Center(
                                   child: Text(
@@ -1485,7 +1622,7 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
                                   ),
                                 ),
                               )
-                              : ListView.separated(
+                            : ListView.separated(
                                 shrinkWrap: true,
                                 padding: const EdgeInsets.fromLTRB(
                                   12,
@@ -1494,56 +1631,60 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
                                   10,
                                 ),
                                 itemCount: filtered.length,
-                                separatorBuilder:
-                                    (_, __) => const SizedBox(height: 4),
+                                separatorBuilder: (_, __) =>
+                                    const SizedBox(height: 4),
                                 itemBuilder: (_, idx) {
                                   final c = filtered[idx];
                                   final m = c.member;
                                   final isCurrent =
-                                      !currentTm.isSlot &&
+                                      currentTm.hasAccount &&
                                       currentTm.userId == m.id;
                                   final (
                                     String pillText,
                                     Color pillFg,
                                     Color pillBg,
                                   ) = c.isBlackout
-                                          ? (
-                                            'Abwesend',
-                                            AppTheme.dangerColor,
-                                            AppTheme.dangerBg,
-                                          )
-                                          : c.conflictText != null
-                                          ? (
-                                            'Verplant',
-                                            AppTheme.warningColor,
-                                            AppTheme.warningBg,
-                                          )
-                                          : c.isAvailable
-                                          ? (
-                                            'Verfügbar',
-                                            AppTheme.successColor,
-                                            AppTheme.successBg,
-                                          )
-                                          : (
-                                            'Offen',
-                                            cs.onSurfaceVariant,
-                                            cs.surfaceContainerHighest,
-                                          );
+                                      ? (
+                                          'Abwesend',
+                                          AppTheme.dangerColor,
+                                          AppTheme.dangerBg,
+                                        )
+                                      : c.conflictText != null
+                                      ? (
+                                          'Verplant',
+                                          AppTheme.warningColor,
+                                          AppTheme.warningBg,
+                                        )
+                                      : c.isAvailable
+                                      ? (
+                                          'Verfügbar',
+                                          AppTheme.successColor,
+                                          AppTheme.successBg,
+                                        )
+                                      : (
+                                          'Offen',
+                                          cs.onSurfaceVariant,
+                                          cs.surfaceContainerHighest,
+                                        );
+
+                                  final nextStatus = assignTab == 'request'
+                                      ? EventUserStatusEnum.pending_user
+                                      : EventUserStatusEnum
+                                            .accepted_flight_school;
 
                                   return ListTile(
                                     dense: true,
                                     shape: RoundedRectangleBorder(
                                       borderRadius: BorderRadius.circular(12),
-                                      side:
-                                          isCurrent
-                                              ? const BorderSide(
-                                                color: AppTheme.primaryColor,
-                                                width: 1.5,
-                                              )
-                                              : BorderSide(
-                                                color: cs.outlineVariant
-                                                    .withValues(alpha: 0.5),
-                                              ),
+                                      side: isCurrent
+                                          ? const BorderSide(
+                                              color: AppTheme.primaryColor,
+                                              width: 1.5,
+                                            )
+                                          : BorderSide(
+                                              color: cs.outlineVariant
+                                                  .withValues(alpha: 0.5),
+                                            ),
                                     ),
                                     leading: UserAvatar(
                                       avatarUrl: m.avatarUrl,
@@ -1557,67 +1698,65 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
                                         fontSize: 13.5,
                                       ),
                                     ),
-                                    subtitle:
-                                        c.conflictText != null
-                                            ? Text(
-                                              c.conflictText!,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: const TextStyle(
-                                                fontSize: 11,
-                                                color: AppTheme.warningColor,
-                                              ),
-                                            )
-                                            : (!c.hasRole
-                                                ? Text(
+                                    subtitle: c.conflictText != null
+                                        ? Text(
+                                            c.conflictText!,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontSize: 11,
+                                              color: AppTheme.warningColor,
+                                            ),
+                                          )
+                                        : (!c.hasRole
+                                              ? Text(
                                                   'Andere Rolle',
                                                   style: TextStyle(
                                                     fontSize: 11,
                                                     color: cs.onSurfaceVariant,
                                                   ),
                                                 )
-                                                : null),
+                                              : null),
                                     trailing: StatusPill(
                                       label: pillText,
                                       foreground: pillFg,
                                       background: pillBg,
                                       fontSize: 10.5,
                                     ),
-                                    onTap:
-                                        saving
-                                            ? null
-                                            : () => applyTeamMember(
-                                              currentTm.copyWith(
-                                                userId: m.id,
-                                                name: m.displayName,
-                                                avatarUrl: m.avatarUrl,
-                                                status: assignMode.name,
-                                                clearSwap: true,
-                                              ),
+                                    onTap: saving
+                                        ? null
+                                        : () => applyTeamMember(
+                                            currentTm.copyWith(
+                                              userId: m.id,
+                                              name: m.displayName,
+                                              avatarUrl: m.avatarUrl,
+                                              status: nextStatus.name,
+                                              clearSwap: true,
                                             ),
+                                          ),
                                   );
                                 },
                               ),
-                    ),
+                      ),
 
-                    if (candidates.any((c) => !c.hasRole)) ...[
-                      const Divider(height: 1),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 6,
-                        ),
-                        child: TextButton(
-                          onPressed:
-                              () =>
-                                  setLocal(() => showAllRoles = !showAllRoles),
-                          child: Text(
-                            showAllRoles
-                                ? 'Nur passende Rolle (${currentTm.roleLabel}) anzeigen'
-                                : 'Alle Teammitglieder anzeigen (${candidates.length})',
+                      if (candidates.any((c) => !c.hasRole)) ...[
+                        const Divider(height: 1),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 6,
+                          ),
+                          child: TextButton(
+                            onPressed: () =>
+                                setLocal(() => showAllRoles = !showAllRoles),
+                            child: Text(
+                              showAllRoles
+                                  ? 'Nur passende Rolle (${currentTm.roleLabel}) anzeigen'
+                                  : 'Alle Teammitglieder anzeigen (${candidates.length})',
+                            ),
                           ),
                         ),
-                      ),
+                      ],
                     ],
                   ],
                 ),
@@ -1627,6 +1766,7 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
         );
       },
     );
+    guestNameCtrl.dispose();
   }
 
   Future<void> _openTandemDutyAction(TandemDuty duty) async {
@@ -1638,46 +1778,45 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
 
     await showDialog<void>(
       context: context,
-      builder:
-          (ctx) => AlertDialog(
-            title: Text('Tandem · $pilotName'),
-            content: Text(
-              '${duty.dateRangeLabel} · ${duty.timeWindowLabel}\nStatus: ${duty.status.label}',
+      builder: (ctx) => AlertDialog(
+        title: Text('Tandem · $pilotName'),
+        content: Text(
+          '${duty.dateRangeLabel} · ${duty.timeWindowLabel}\nStatus: ${duty.status.label}',
+        ),
+        actions: [
+          if (isReq && widget.onDecideTandemDuty != null) ...[
+            TextButton(
+              onPressed: () {
+                Navigator.pop(ctx);
+                widget.onDecideTandemDuty!(duty, false);
+              },
+              child: const Text('Ablehnen'),
             ),
-            actions: [
-              if (isReq && widget.onDecideTandemDuty != null) ...[
-                TextButton(
-                  onPressed: () {
-                    Navigator.pop(ctx);
-                    widget.onDecideTandemDuty!(duty, false);
-                  },
-                  child: const Text('Ablehnen'),
-                ),
-                FilledButton(
-                  onPressed: () {
-                    Navigator.pop(ctx);
-                    widget.onDecideTandemDuty!(duty, true);
-                  },
-                  child: const Text('Bestätigen'),
-                ),
-              ],
-              if (widget.onDeleteTandemDuty != null)
-                TextButton(
-                  style: TextButton.styleFrom(
-                    foregroundColor: AppTheme.dangerColor,
-                  ),
-                  onPressed: () {
-                    Navigator.pop(ctx);
-                    widget.onDeleteTandemDuty!(duty);
-                  },
-                  child: const Text('Entfernen'),
-                ),
-              TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text('Schließen'),
+            FilledButton(
+              onPressed: () {
+                Navigator.pop(ctx);
+                widget.onDecideTandemDuty!(duty, true);
+              },
+              child: const Text('Bestätigen'),
+            ),
+          ],
+          if (widget.onDeleteTandemDuty != null)
+            TextButton(
+              style: TextButton.styleFrom(
+                foregroundColor: AppTheme.dangerColor,
               ),
-            ],
+              onPressed: () {
+                Navigator.pop(ctx);
+                widget.onDeleteTandemDuty!(duty);
+              },
+              child: const Text('Entfernen'),
+            ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Schließen'),
           ),
+        ],
+      ),
     );
   }
 
@@ -1691,7 +1830,22 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
   }
 
   (Color bg, Color fg, Color border) _eventColors(Event ev, bool isDark) {
+    if (widget.flightSchool.effectiveStageFor(ev) == 0 &&
+        ev.status != EventStatusEnum.canceled &&
+        ev.status != EventStatusEnum.done) {
+      return (
+        isDark ? const Color(0xFF252A32) : const Color(0xFFF1F5F9),
+        isDark ? const Color(0xFFCBD5E1) : const Color(0xFF475569),
+        const Color(0xFF94A3B8).withValues(alpha: 0.65),
+      );
+    }
     switch (ev.status) {
+      case EventStatusEnum.draft:
+        return (
+          isDark ? const Color(0xFF252A32) : const Color(0xFFF1F5F9),
+          isDark ? const Color(0xFFCBD5E1) : const Color(0xFF475569),
+          const Color(0xFF94A3B8).withValues(alpha: 0.65),
+        );
       case EventStatusEnum.provisional:
         return (
           isDark ? const Color(0xFF143525) : AppTheme.successBg,
@@ -1730,11 +1884,18 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
         '?',
       );
     }
-    final rawName =
-        tm.name.trim().isNotEmpty
-            ? tm.name.trim()
-            : widget.flightSchool.resolveMemberName(tm.userId);
+    final rawName = tm.name.trim().isNotEmpty
+        ? tm.name.trim()
+        : widget.flightSchool.resolveMemberName(tm.userId);
     final shortName = _shortFirstName(rawName);
+
+    if (tm.isGuest) {
+      return (
+        isDark ? const Color(0xFF1F2D3A) : const Color(0xFFF1F5F9),
+        isDark ? const Color(0xFFCBD5E1) : const Color(0xFF334155),
+        shortName,
+      );
+    }
 
     if (tm.swapOffered) {
       return (
@@ -1960,14 +2121,13 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
                     physics: const ClampingScrollPhysics(),
                     itemCount: _days.length,
                     itemExtent: _colW,
-                    itemBuilder:
-                        (_, dayIdx) => _buildHeaderDayCell(
-                          dayIdx: dayIdx,
-                          todayIdx: todayIdx,
-                          cs: cs,
-                          isDark: isDark,
-                          gridLineColor: gridLineColor,
-                        ),
+                    itemBuilder: (_, dayIdx) => _buildHeaderDayCell(
+                      dayIdx: dayIdx,
+                      todayIdx: todayIdx,
+                      cs: cs,
+                      isDark: isDark,
+                      gridLineColor: gridLineColor,
+                    ),
                   ),
                 ),
               ),
@@ -2006,14 +2166,15 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
                       onPointerSignal: _handlePointerSignal,
                       child: ScrollConfiguration(
                         behavior: const _TableDragScrollBehavior(),
-                        child: ListView.builder(
-                          controller: _bodyHScroll,
-                          scrollDirection: Axis.horizontal,
-                          physics: const ClampingScrollPhysics(),
-                          itemCount: _days.length,
-                          itemExtent: _colW,
-                          itemBuilder:
-                              (_, dayIdx) => _buildDayColumn(
+                        child: Stack(
+                          children: [
+                            ListView.builder(
+                              controller: _bodyHScroll,
+                              scrollDirection: Axis.horizontal,
+                              physics: const ClampingScrollPhysics(),
+                              itemCount: _days.length,
+                              itemExtent: _colW,
+                              itemBuilder: (_, dayIdx) => _buildDayColumn(
                                 dayIdx: dayIdx,
                                 todayIdx: todayIdx,
                                 plan: plan,
@@ -2021,6 +2182,27 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
                                 isDark: isDark,
                                 gridLineColor: gridLineColor,
                               ),
+                            ),
+                            Positioned.fill(
+                              child: IgnorePointer(
+                                child: ClipRect(
+                                  child: LayoutBuilder(
+                                    builder: (ctx, constraints) =>
+                                        AnimatedBuilder(
+                                          animation: _bodyHScroll,
+                                          builder: (_, __) =>
+                                              _buildEventTitleOverlay(
+                                                plan: plan,
+                                                viewportWidth:
+                                                    constraints.maxWidth,
+                                                isDark: isDark,
+                                              ),
+                                        ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
@@ -2041,12 +2223,11 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
     required bool isCompactScreen,
     required List<UserSummary> members,
   }) {
-    final activeHolidayCount =
-        [
-          _showHolidaysAT,
-          _showHolidaysDEBY,
-          _showSchoolHolidaysAT,
-        ].where((v) => v).length;
+    final activeHolidayCount = [
+      _showHolidaysAT,
+      _showHolidaysDEBY,
+      _showSchoolHolidaysAT,
+    ].where((v) => v).length;
 
     return Container(
       padding: EdgeInsets.symmetric(
@@ -2065,10 +2246,9 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
               // Jahr-Wähler
               Container(
                 decoration: BoxDecoration(
-                  color:
-                      isDark
-                          ? AppTheme.darkCardElevated
-                          : const Color(0xFFF2F2EE),
+                  color: isDark
+                      ? AppTheme.darkCardElevated
+                      : const Color(0xFFF2F2EE),
                   borderRadius: BorderRadius.circular(10),
                 ),
                 child: Row(
@@ -2145,24 +2325,23 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
                     }
                   });
                 },
-                itemBuilder:
-                    (_) => [
-                      CheckedPopupMenuItem<String>(
-                        value: 'at',
-                        checked: _showHolidaysAT,
-                        child: const Text('Feiertage AT'),
-                      ),
-                      CheckedPopupMenuItem<String>(
-                        value: 'deby',
-                        checked: _showHolidaysDEBY,
-                        child: const Text('Feiertage DE (Bayern)'),
-                      ),
-                      CheckedPopupMenuItem<String>(
-                        value: 'school_at',
-                        checked: _showSchoolHolidaysAT,
-                        child: const Text('Schulferien AT (Tirol)'),
-                      ),
-                    ],
+                itemBuilder: (_) => [
+                  CheckedPopupMenuItem<String>(
+                    value: 'at',
+                    checked: _showHolidaysAT,
+                    child: const Text('Feiertage AT'),
+                  ),
+                  CheckedPopupMenuItem<String>(
+                    value: 'deby',
+                    checked: _showHolidaysDEBY,
+                    child: const Text('Feiertage DE (Bayern)'),
+                  ),
+                  CheckedPopupMenuItem<String>(
+                    value: 'school_at',
+                    checked: _showSchoolHolidaysAT,
+                    child: const Text('Schulferien AT (Tirol)'),
+                  ),
+                ],
                 child: Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 10,
@@ -2171,17 +2350,15 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(10),
                     border: Border.all(
-                      color:
-                          activeHolidayCount > 0
-                              ? AppTheme.primaryColor.withValues(alpha: 0.45)
-                              : cs.outlineVariant,
+                      color: activeHolidayCount > 0
+                          ? AppTheme.primaryColor.withValues(alpha: 0.45)
+                          : cs.outlineVariant,
                     ),
-                    color:
-                        activeHolidayCount > 0
-                            ? AppTheme.primaryTint.withValues(
-                              alpha: isDark ? 0.16 : 0.6,
-                            )
-                            : null,
+                    color: activeHolidayCount > 0
+                        ? AppTheme.primaryTint.withValues(
+                            alpha: isDark ? 0.16 : 0.6,
+                          )
+                        : null,
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
@@ -2189,10 +2366,9 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
                       Icon(
                         Icons.beach_access_outlined,
                         size: 15,
-                        color:
-                            activeHolidayCount > 0
-                                ? AppTheme.primaryColor
-                                : cs.onSurfaceVariant,
+                        color: activeHolidayCount > 0
+                            ? AppTheme.primaryColor
+                            : cs.onSurfaceVariant,
                       ),
                       const SizedBox(width: 5),
                       Text(
@@ -2202,10 +2378,9 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w600,
-                          color:
-                              activeHolidayCount > 0
-                                  ? AppTheme.primaryColor
-                                  : cs.onSurface,
+                          color: activeHolidayCount > 0
+                              ? AppTheme.primaryColor
+                              : cs.onSurface,
                         ),
                       ),
                       const SizedBox(width: 2),
@@ -2218,27 +2393,24 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
               // Mitarbeiter hervorheben
               PopupMenuButton<String?>(
                 tooltip: 'Mitarbeiter in der gesamten Tabelle hervorheben',
-                onSelected:
-                    (uid) => setState(
-                      () =>
-                          _highlightedUserId = uid == '__clear__' ? null : uid,
+                onSelected: (uid) => setState(
+                  () => _highlightedUserId = uid == '__clear__' ? null : uid,
+                ),
+                itemBuilder: (_) => [
+                  const PopupMenuItem<String?>(
+                    value: '__clear__',
+                    child: Text('Alle normal anzeigen'),
+                  ),
+                  const PopupMenuDivider(),
+                  for (final m in [
+                    ...members,
+                  ]..sort((a, b) => a.displayName.compareTo(b.displayName)))
+                    CheckedPopupMenuItem<String?>(
+                      value: m.id,
+                      checked: _highlightedUserId == m.id,
+                      child: Text(m.displayName),
                     ),
-                itemBuilder:
-                    (_) => [
-                      const PopupMenuItem<String?>(
-                        value: '__clear__',
-                        child: Text('Alle normal anzeigen'),
-                      ),
-                      const PopupMenuDivider(),
-                      for (final m in [
-                        ...members,
-                      ]..sort((a, b) => a.displayName.compareTo(b.displayName)))
-                        CheckedPopupMenuItem<String?>(
-                          value: m.id,
-                          checked: _highlightedUserId == m.id,
-                          child: Text(m.displayName),
-                        ),
-                    ],
+                ],
                 child: Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 10,
@@ -2247,17 +2419,15 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(10),
                     border: Border.all(
-                      color:
-                          _highlightedUserId != null
-                              ? AppTheme.primaryColor
-                              : cs.outlineVariant,
+                      color: _highlightedUserId != null
+                          ? AppTheme.primaryColor
+                          : cs.outlineVariant,
                     ),
-                    color:
-                        _highlightedUserId != null
-                            ? AppTheme.primaryTint.withValues(
-                              alpha: isDark ? 0.2 : 0.75,
-                            )
-                            : null,
+                    color: _highlightedUserId != null
+                        ? AppTheme.primaryTint.withValues(
+                            alpha: isDark ? 0.2 : 0.75,
+                          )
+                        : null,
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
@@ -2265,27 +2435,25 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
                       Icon(
                         Icons.person_search_outlined,
                         size: 15,
-                        color:
-                            _highlightedUserId != null
-                                ? AppTheme.primaryColor
-                                : cs.onSurfaceVariant,
+                        color: _highlightedUserId != null
+                            ? AppTheme.primaryColor
+                            : cs.onSurfaceVariant,
                       ),
                       const SizedBox(width: 5),
                       Text(
                         _highlightedUserId != null
                             ? _shortFirstName(
-                              widget.flightSchool.resolveMemberName(
-                                _highlightedUserId!,
-                              ),
-                            )
+                                widget.flightSchool.resolveMemberName(
+                                  _highlightedUserId!,
+                                ),
+                              )
                             : 'Person',
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w600,
-                          color:
-                              _highlightedUserId != null
-                                  ? AppTheme.primaryColor
-                                  : cs.onSurface,
+                          color: _highlightedUserId != null
+                              ? AppTheme.primaryColor
+                              : cs.onSurface,
                         ),
                       ),
                       const Icon(Icons.arrow_drop_down, size: 17),
@@ -2307,10 +2475,9 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
               Container(
                 padding: const EdgeInsets.all(2),
                 decoration: BoxDecoration(
-                  color:
-                      isDark
-                          ? AppTheme.darkCardElevated
-                          : const Color(0xFFEAEAE5),
+                  color: isDark
+                      ? AppTheme.darkCardElevated
+                      : const Color(0xFFEAEAE5),
                   borderRadius: BorderRadius.circular(9),
                 ),
                 child: Row(
@@ -2326,24 +2493,21 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
                             vertical: 4,
                           ),
                           decoration: BoxDecoration(
-                            color:
-                                _zoomIdx == entry.$1
-                                    ? cs.surface
-                                    : Colors.transparent,
+                            color: _zoomIdx == entry.$1
+                                ? cs.surface
+                                : Colors.transparent,
                             borderRadius: BorderRadius.circular(7),
                           ),
                           child: Text(
                             entry.$2,
                             style: TextStyle(
                               fontSize: 11.5,
-                              fontWeight:
-                                  _zoomIdx == entry.$1
-                                      ? FontWeight.w800
-                                      : FontWeight.w500,
-                              color:
-                                  _zoomIdx == entry.$1
-                                      ? AppTheme.primaryColor
-                                      : cs.onSurfaceVariant,
+                              fontWeight: _zoomIdx == entry.$1
+                                  ? FontWeight.w800
+                                  : FontWeight.w500,
+                              color: _zoomIdx == entry.$1
+                                  ? AppTheme.primaryColor
+                                  : cs.onSurfaceVariant,
                             ),
                           ),
                         ),
@@ -2366,10 +2530,9 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
                       fontWeight: FontWeight.w700,
                     ),
                   ),
-                  onPressed:
-                      () => widget.onCreateEventForDay(
-                        DateTime(_year, _activeMonth, 1),
-                      ),
+                  onPressed: () => widget.onCreateEventForDay(
+                    DateTime(_year, _activeMonth, 1),
+                  ),
                   icon: const Icon(Icons.add, size: 16),
                   label: const Text('Event'),
                 ),
@@ -2422,12 +2585,11 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
                     padding: const EdgeInsets.symmetric(horizontal: 9),
                     alignment: Alignment.center,
                     decoration: BoxDecoration(
-                      color:
-                          active
-                              ? AppTheme.primaryColor
-                              : (isDark
-                                  ? AppTheme.darkCardElevated
-                                  : const Color(0xFFF0F0EC)),
+                      color: active
+                          ? AppTheme.primaryColor
+                          : (isDark
+                                ? AppTheme.darkCardElevated
+                                : const Color(0xFFF0F0EC)),
                       borderRadius: BorderRadius.circular(8),
                     ),
                     child: Text(
@@ -2467,14 +2629,13 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
     final holText = _holidayCellText(holInfo);
     final holTooltip = _holidayTooltip(holInfo);
 
-    final bg =
-        isToday
-            ? AppTheme.primaryColor.withValues(alpha: isDark ? 0.25 : 0.14)
-            : (isWeekend
-                ? (isDark
+    final bg = isToday
+        ? AppTheme.primaryColor.withValues(alpha: isDark ? 0.25 : 0.14)
+        : (isWeekend
+              ? (isDark
                     ? Colors.white.withValues(alpha: 0.04)
                     : const Color(0xFFF3F4F6))
-                : (isDark ? AppTheme.darkCard : Colors.white));
+              : (isDark ? AppTheme.darkCard : Colors.white));
 
     return InkWell(
       onTap: () => widget.onCreateEventForDay(day),
@@ -2482,13 +2643,6 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
         decoration: BoxDecoration(
           color: bg,
           border: Border(
-            left:
-                isFirstOfMonth
-                    ? BorderSide(
-                      color: AppTheme.primaryColor.withValues(alpha: 0.45),
-                      width: 1.5,
-                    )
-                    : BorderSide.none,
             right: BorderSide(color: gridLineColor, width: 0.7),
             bottom: BorderSide(color: gridLineColor, width: 1.2),
           ),
@@ -2501,19 +2655,18 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
               height: 19,
               padding: const EdgeInsets.symmetric(horizontal: 4),
               alignment: Alignment.centerLeft,
-              color:
-                  day.month.isOdd
-                      ? (isDark
-                          ? Colors.white.withValues(alpha: 0.05)
-                          : const Color(0xFFECEEE9))
-                      : (isDark
-                          ? Colors.white.withValues(alpha: 0.02)
-                          : const Color(0xFFF6F6F3)),
+              color: day.month.isOdd
+                  ? (isDark
+                        ? Colors.white.withValues(alpha: 0.05)
+                        : const Color(0xFFECEEE9))
+                  : (isDark
+                        ? Colors.white.withValues(alpha: 0.02)
+                        : const Color(0xFFF6F6F3)),
               child: Text(
                 (day.day == 1 || day.day == 10 || day.day == 20)
                     ? (_colW >= 70
-                        ? _monthFull[day.month - 1]
-                        : _monthShort[day.month - 1])
+                          ? _monthFull[day.month - 1]
+                          : _monthShort[day.month - 1])
                     : '',
                 maxLines: 1,
                 overflow: TextOverflow.visible,
@@ -2521,10 +2674,9 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
                 style: TextStyle(
                   fontSize: 10,
                   fontWeight: FontWeight.w800,
-                  color:
-                      isFirstOfMonth
-                          ? AppTheme.primaryColor
-                          : cs.onSurfaceVariant,
+                  color: isFirstOfMonth
+                      ? AppTheme.primaryColor
+                      : cs.onSurfaceVariant,
                 ),
               ),
             ),
@@ -2549,16 +2701,14 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
                       _weekdayShort[day.weekday - 1],
                       style: TextStyle(
                         fontSize: 10,
-                        fontWeight:
-                            isWeekend ? FontWeight.w700 : FontWeight.w500,
-                        color:
-                            isToday
-                                ? AppTheme.primaryColor
-                                : (isWeekend
-                                    ? AppTheme.dangerColor.withValues(
-                                      alpha: 0.8,
-                                    )
-                                    : cs.onSurfaceVariant),
+                        fontWeight: isWeekend
+                            ? FontWeight.w700
+                            : FontWeight.w500,
+                        color: isToday
+                            ? AppTheme.primaryColor
+                            : (isWeekend
+                                  ? AppTheme.dangerColor.withValues(alpha: 0.8)
+                                  : cs.onSurfaceVariant),
                       ),
                     ),
                   ],
@@ -2575,16 +2725,15 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
                   padding: const EdgeInsets.symmetric(horizontal: 3),
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
-                    color:
-                        (hasPubAt || hasPubDe)
-                            ? (isDark
-                                ? const Color(0xFF42280F)
-                                : const Color(0xFFFEF3C7))
-                            : hasSchool
-                            ? (isDark
-                                ? const Color(0xFF1A2F3D)
-                                : const Color(0xFFE0F2FE))
-                            : Colors.transparent,
+                    color: (hasPubAt || hasPubDe)
+                        ? (isDark
+                              ? const Color(0xFF42280F)
+                              : const Color(0xFFFEF3C7))
+                        : hasSchool
+                        ? (isDark
+                              ? const Color(0xFF1A2F3D)
+                              : const Color(0xFFE0F2FE))
+                        : Colors.transparent,
                     border: Border(
                       top: BorderSide(
                         color: gridLineColor.withValues(alpha: 0.5),
@@ -2598,20 +2747,18 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 9,
-                      fontWeight:
-                          (hasPubAt || hasPubDe)
-                              ? FontWeight.w800
-                              : FontWeight.w600,
-                      color:
-                          (hasPubAt || hasPubDe)
-                              ? (isDark
-                                  ? const Color(0xFFFCD34D)
-                                  : const Color(0xFFB45309))
-                              : hasSchool
-                              ? (isDark
-                                  ? const Color(0xFF7DD3FC)
-                                  : const Color(0xFF0369A1))
-                              : Colors.transparent,
+                      fontWeight: (hasPubAt || hasPubDe)
+                          ? FontWeight.w800
+                          : FontWeight.w600,
+                      color: (hasPubAt || hasPubDe)
+                          ? (isDark
+                                ? const Color(0xFFFCD34D)
+                                : const Color(0xFFB45309))
+                          : hasSchool
+                          ? (isDark
+                                ? const Color(0xFF7DD3FC)
+                                : const Color(0xFF0369A1))
+                          : Colors.transparent,
                     ),
                   ),
                 ),
@@ -2641,10 +2788,9 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
         return Container(
           height: row.height,
           decoration: BoxDecoration(
-            color:
-                isDark
-                    ? Colors.black.withValues(alpha: 0.25)
-                    : const Color(0xFFEDEDE8),
+            color: isDark
+                ? Colors.black.withValues(alpha: 0.25)
+                : const Color(0xFFEDEDE8),
             border: Border(
               right: BorderSide(color: gridLineColor, width: 1.2),
               bottom: BorderSide(color: gridLineColor, width: 0.7),
@@ -2758,10 +2904,9 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
                   Tooltip(
                     message: 'Tandem-Bedarf verwalten',
                     child: InkWell(
-                      onTap:
-                          () => widget.onManageTandemDemand!(
-                            DateTime(_year, _activeMonth, 1),
-                          ),
+                      onTap: () => widget.onManageTandemDemand!(
+                        DateTime(_year, _activeMonth, 1),
+                      ),
                       child: const Icon(
                         Icons.tune_rounded,
                         size: 14,
@@ -2832,24 +2977,22 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
                 PopupMenuButton<String?>(
                   tooltip: 'Mitarbeiter nach Rolle filtern',
                   padding: EdgeInsets.zero,
-                  onSelected:
-                      (r) => setState(
-                        () => _matrixRoleFilter = r == '__all__' ? null : r,
+                  onSelected: (r) => setState(
+                    () => _matrixRoleFilter = r == '__all__' ? null : r,
+                  ),
+                  itemBuilder: (_) => [
+                    const PopupMenuItem<String?>(
+                      value: '__all__',
+                      child: Text('Alle Rollen'),
+                    ),
+                    const PopupMenuDivider(),
+                    for (final r in widget.flightSchool.teamRoles)
+                      CheckedPopupMenuItem<String?>(
+                        value: r.name,
+                        checked: _matrixRoleFilter == r.name,
+                        child: Text(r.name),
                       ),
-                  itemBuilder:
-                      (_) => [
-                        const PopupMenuItem<String?>(
-                          value: '__all__',
-                          child: Text('Alle Rollen'),
-                        ),
-                        const PopupMenuDivider(),
-                        for (final r in widget.flightSchool.teamRoles)
-                          CheckedPopupMenuItem<String?>(
-                            value: r.name,
-                            checked: _matrixRoleFilter == r.name,
-                            child: Text(r.name),
-                          ),
-                      ],
+                  ],
                   child: Icon(
                     _matrixRoleFilter != null
                         ? Icons.filter_alt_rounded
@@ -2867,21 +3010,16 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
         final m = row.member!;
         final isHighlighted = _highlightedUserId == m.id;
         return InkWell(
-          onTap:
-              () => setState(
-                () => _highlightedUserId = isHighlighted ? null : m.id,
-              ),
+          onTap: () =>
+              setState(() => _highlightedUserId = isHighlighted ? null : m.id),
           child: Container(
             height: row.height,
             padding: const EdgeInsets.symmetric(horizontal: 8),
             alignment: Alignment.centerLeft,
             decoration: BoxDecoration(
-              color:
-                  isHighlighted
-                      ? AppTheme.primaryTint.withValues(
-                        alpha: isDark ? 0.25 : 0.85,
-                      )
-                      : (isDark ? AppTheme.darkCard : Colors.white),
+              color: isHighlighted
+                  ? AppTheme.primaryTint.withValues(alpha: isDark ? 0.25 : 0.85)
+                  : (isDark ? AppTheme.darkCard : Colors.white),
               border: border,
             ),
             child: Row(
@@ -2899,10 +3037,12 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 11.5,
-                      fontWeight:
-                          isHighlighted ? FontWeight.w800 : FontWeight.w600,
-                      color:
-                          isHighlighted ? AppTheme.primaryColor : cs.onSurface,
+                      fontWeight: isHighlighted
+                          ? FontWeight.w800
+                          : FontWeight.w600,
+                      color: isHighlighted
+                          ? AppTheme.primaryColor
+                          : cs.onSurface,
                     ),
                   ),
                 ),
@@ -2925,36 +3065,27 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
     final isToday = dayIdx == todayIdx;
     final isWeekend =
         day.weekday == DateTime.saturday || day.weekday == DateTime.sunday;
-    final isFirstOfMonth = day.day == 1;
     final holInfo = HolidayCalendarService.infoForDate(_holidayMap, day);
     final isHolidayDay =
         (_showHolidaysAT && holInfo.publicHolidaysAT.isNotEmpty) ||
         (_showHolidaysDEBY && holInfo.publicHolidaysDEBY.isNotEmpty);
 
-    final colBg =
-        isToday
-            ? AppTheme.primaryColor.withValues(alpha: isDark ? 0.08 : 0.05)
-            : isHolidayDay
-            ? (isDark
-                ? const Color(0xFF2B2110).withValues(alpha: 0.45)
-                : const Color(0xFFFFFBEB))
-            : isWeekend
-            ? (isDark
-                ? Colors.white.withValues(alpha: 0.025)
-                : const Color(0xFFF7F8FA))
-            : Colors.transparent;
+    final colBg = isToday
+        ? AppTheme.primaryColor.withValues(alpha: isDark ? 0.08 : 0.05)
+        : isHolidayDay
+        ? (isDark
+              ? const Color(0xFF2B2110).withValues(alpha: 0.45)
+              : const Color(0xFFFFFBEB))
+        : isWeekend
+        ? (isDark
+              ? Colors.white.withValues(alpha: 0.025)
+              : const Color(0xFFF7F8FA))
+        : Colors.transparent;
 
     return Container(
       decoration: BoxDecoration(
         color: colBg,
         border: Border(
-          left:
-              isFirstOfMonth
-                  ? BorderSide(
-                    color: AppTheme.primaryColor.withValues(alpha: 0.35),
-                    width: 1.3,
-                  )
-                  : BorderSide.none,
           right: BorderSide(
             color: gridLineColor.withValues(alpha: 0.55),
             width: 0.6,
@@ -2979,6 +3110,113 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
     );
   }
 
+  /// Rendert die Event-Namen über die volle Breite des jeweiligen blauen
+  /// Event-Balkens (nicht pro Einzeltag abgeschnitten). Bei Events bis 14 Tage
+  /// erscheint der Name genau einmal; bei längeren Events alle 14 Tage erneut.
+  Widget _buildEventTitleOverlay({
+    required _YearPlanData plan,
+    required double viewportWidth,
+    required bool isDark,
+  }) {
+    final scrollOffset = _bodyHScroll.hasClients ? _bodyHScroll.offset : 0.0;
+    final dayCount = _days.length;
+    if (dayCount == 0 || viewportWidth <= 0) return const SizedBox.shrink();
+
+    final firstVis = (scrollOffset / _colW).floor().clamp(0, dayCount - 1);
+    final lastVis = ((scrollOffset + viewportWidth) / _colW).ceil().clamp(
+      0,
+      dayCount - 1,
+    );
+
+    final children = <Widget>[];
+    double y = 0;
+
+    for (final row in plan.rows) {
+      if (row.kind == _TableRowKind.eventHeader && row.lane != null) {
+        final lane = row.lane!;
+        final seenSpans = <int>{};
+
+        for (var d = firstVis; d <= lastVis; d++) {
+          final ev = lane.eventByDay[d];
+          if (ev == null) continue;
+          final sIdx = lane.eventStartIdxByDay[d];
+          if (sIdx < 0 || !seenSpans.add(sIdx)) continue;
+          final eIdx = lane.eventEndIdxByDay[d];
+          final spanDays = eIdx - sIdx + 1;
+          final (_, fg, _) = _eventColors(ev, isDark);
+          final isCanceled = ev.status == EventStatusEnum.canceled;
+          final isDraft = ev.status == EventStatusEnum.draft;
+          final isStage0 = widget.flightSchool.effectiveStageFor(ev) == 0;
+          final titleText = isDraft
+              ? 'Entwurf · ${ev.displayName}'
+              : ev.displayName;
+          final dimForOpen =
+              _onlyHighlightOpen &&
+              (isDraft ||
+                  isStage0 ||
+                  !ev.team.any(
+                    (t) => t.isSlot || t.statusEnum == EventUserStatusEnum.open,
+                  ));
+
+          // Bis 14 Tage genau 1 Label über die volle Breite des Events;
+          // ab 15 Tagen alle 14 Tage ein weiteres Label im jeweiligen Abschnitt.
+          final step = spanDays <= 14 ? spanDays : 14;
+          for (var segStart = sIdx; segStart <= eIdx; segStart += step) {
+            final segEnd = (segStart + step - 1) > eIdx
+                ? eIdx
+                : (segStart + step - 1);
+            final segDays = segEnd - segStart + 1;
+            final leftPx = segStart * _colW - scrollOffset;
+            final widthPx = segDays * _colW;
+            if (leftPx + widthPx < 0 || leftPx > viewportWidth) continue;
+
+            final padLeft = segStart == sIdx ? 2.0 : 0.0;
+            final padRight = segEnd == eIdx ? 2.0 : 0.0;
+            final innerWidth = (widthPx - padLeft - padRight).clamp(
+              0.0,
+              double.infinity,
+            );
+            if (innerWidth < 12) continue;
+
+            children.add(
+              Positioned(
+                left: leftPx + padLeft,
+                top: y + 2,
+                width: innerWidth,
+                height: (row.height - 4).clamp(0.0, double.infinity),
+                child: Opacity(
+                  opacity: dimForOpen ? 0.38 : 1.0,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        titleText,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: _colW < 60 ? 10 : 11,
+                          fontWeight: FontWeight.w800,
+                          color: fg,
+                          decoration: isCanceled
+                              ? TextDecoration.lineThrough
+                              : null,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          }
+        }
+      }
+      y += row.height;
+    }
+
+    return Stack(children: children);
+  }
+
   Widget _buildBodyCell({
     required _TableRowSpec row,
     required int dayIdx,
@@ -3000,10 +3238,9 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
         return Container(
           height: row.height,
           decoration: BoxDecoration(
-            color:
-                isDark
-                    ? Colors.black.withValues(alpha: 0.22)
-                    : const Color(0xFFEDEDE8),
+            color: isDark
+                ? Colors.black.withValues(alpha: 0.22)
+                : const Color(0xFFEDEDE8),
             border: bottomBorder,
           ),
         );
@@ -3030,17 +3267,14 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
         final eIdx = lane.eventEndIdxByDay[dayIdx];
         final isStart = dayIdx == sIdx;
         final isEnd = dayIdx == eIdx;
-        final showTitleHere =
-            isStart ||
-            day.day == 1 ||
-            ((dayIdx - sIdx) % 4 == 0 && (eIdx - dayIdx) >= 1);
-        final (bg, fg, borderCol) = _eventColors(ev, isDark);
-        final isCanceled = ev.status == EventStatusEnum.canceled;
+        final (bg, _, borderCol) = _eventColors(ev, isDark);
         final dimForOpen =
             _onlyHighlightOpen &&
-            !ev.team.any(
-              (t) => t.isSlot || t.statusEnum == EventUserStatusEnum.open,
-            );
+            (ev.status == EventStatusEnum.draft ||
+                widget.flightSchool.effectiveStageFor(ev) == 0 ||
+                !ev.team.any(
+                  (t) => t.isSlot || t.statusEnum == EventUserStatusEnum.open,
+                ));
 
         return Opacity(
           opacity: dimForOpen ? 0.38 : 1.0,
@@ -3059,8 +3293,6 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
                 ),
                 decoration: BoxDecoration(border: bottomBorder),
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  alignment: Alignment.centerLeft,
                   decoration: BoxDecoration(
                     color: bg,
                     borderRadius: BorderRadius.horizontal(
@@ -3070,33 +3302,14 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
                     border: Border(
                       top: BorderSide(color: borderCol, width: 1),
                       bottom: BorderSide(color: borderCol, width: 1),
-                      left:
-                          isStart
-                              ? BorderSide(color: borderCol, width: 1.2)
-                              : BorderSide.none,
-                      right:
-                          isEnd
-                              ? BorderSide(color: borderCol, width: 1.2)
-                              : BorderSide.none,
+                      left: isStart
+                          ? BorderSide(color: borderCol, width: 1.2)
+                          : BorderSide.none,
+                      right: isEnd
+                          ? BorderSide(color: borderCol, width: 1.2)
+                          : BorderSide.none,
                     ),
                   ),
-                  child:
-                      showTitleHere
-                          ? Text(
-                            ev.displayName,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: _colW < 60 ? 10 : 11,
-                              fontWeight: FontWeight.w800,
-                              color: fg,
-                              decoration:
-                                  isCanceled
-                                      ? TextDecoration.lineThrough
-                                      : null,
-                            ),
-                          )
-                          : const SizedBox.shrink(),
                 ),
               ),
             ),
@@ -3111,27 +3324,137 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
             decoration: BoxDecoration(border: bottomBorder),
           );
         }
-        final tm = slotCell.member;
-        final isOpen = tm.isSlot || tm.statusEnum == EventUserStatusEnum.open;
-        final (bg, fg, label) = _roleCellStyle(tm, isDark);
         final isStart = dayIdx == slotCell.startIdx;
         final isEnd = dayIdx == slotCell.endIdx;
+
+        // 1) Kompakte Summenzelle für Teamevent-Einladungen
+        if (slotCell.isTeamEventSummary) {
+          final members = slotCell.teamEventSummaryMembers!;
+          final total = members.length;
+          final accepted = members
+              .where(
+                (m) =>
+                    m.statusEnum == EventUserStatusEnum.accepted_user ||
+                    m.statusEnum == EventUserStatusEnum.accepted_flight_school,
+              )
+              .length;
+          final declined = members
+              .where(
+                (m) =>
+                    m.statusEnum == EventUserStatusEnum.denied_user ||
+                    m.statusEnum == EventUserStatusEnum.denied_flight_school,
+              )
+              .length;
+          final pending = (total - accepted - declined).clamp(0, total);
+          final allAccepted = total > 0 && accepted == total;
+          final sumBg = allAccepted
+              ? (isDark ? const Color(0xFF153022) : const Color(0xFFECFDF3))
+              : (isDark ? const Color(0xFF1F2340) : AppTheme.primaryTint);
+          final sumFg = allAccepted
+              ? (isDark ? const Color(0xFF86EFAC) : const Color(0xFF067647))
+              : (isDark ? const Color(0xFFC4B5FD) : AppTheme.primaryColor);
+          final isMemberHighlighted =
+              _highlightedUserId != null &&
+              members.any(
+                (m) =>
+                    m.hasAccount &&
+                    (m.userId == _highlightedUserId ||
+                        widget.flightSchool.findMemberByAnyId(m.userId)?.id ==
+                            _highlightedUserId),
+              );
+          final dimmed =
+              (_highlightedUserId != null && !isMemberHighlighted) ||
+              _onlyHighlightOpen;
+
+          return Opacity(
+            opacity: dimmed ? 0.28 : 1.0,
+            child: Tooltip(
+              message:
+                  '${slotCell.event.displayName} · Teamevent\n$accepted von $total zugesagt · $pending offen · $declined abgesagt\nKlicken zum Bearbeiten',
+              child: InkWell(
+                onTap: () => widget.onEventTap(slotCell.event),
+                child: Container(
+                  height: row.height,
+                  padding: EdgeInsets.fromLTRB(
+                    isStart ? 2 : 0,
+                    1.5,
+                    isEnd ? 2 : 0,
+                    1.5,
+                  ),
+                  decoration: BoxDecoration(border: bottomBorder),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 3),
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: sumBg,
+                      borderRadius: BorderRadius.horizontal(
+                        left: Radius.circular(isStart ? 6 : 0),
+                        right: Radius.circular(isEnd ? 6 : 0),
+                      ),
+                      border: isMemberHighlighted
+                          ? Border.all(color: AppTheme.primaryColor, width: 1.4)
+                          : Border.all(
+                              color: sumFg.withValues(alpha: 0.35),
+                              width: 0.8,
+                            ),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(Icons.groups_outlined, size: 11, color: sumFg),
+                        const SizedBox(width: 2),
+                        Flexible(
+                          child: Text(
+                            '$accepted/$total',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: _colW < 60 ? 9.5 : 10.5,
+                              fontWeight: FontWeight.w800,
+                              color: sumFg,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        }
+
+        final tm = slotCell.member;
+        final isDraftEvent = slotCell.event.status == EventStatusEnum.draft;
+        final isOpen =
+            isDraftEvent ||
+            tm.isSlot ||
+            tm.statusEnum == EventUserStatusEnum.open;
+        final (bg, fg, label) = isDraftEvent
+            ? (
+                isDark ? const Color(0xFF252A32) : const Color(0xFFF1F5F9),
+                isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+                '–',
+              )
+            : _roleCellStyle(tm, isDark);
         final cid = slotCell.canonicalUserId;
         final hasConflict =
+            !isDraftEvent &&
             cid.isNotEmpty &&
             (plan.userBindingsByDay[dayIdx][cid]?.length ?? 0) >= 2;
         final isHighlighted =
             _highlightedUserId != null && cid == _highlightedUserId;
         final dimmed =
             (_highlightedUserId != null && !isHighlighted) ||
-            (_onlyHighlightOpen && !isOpen);
+            (_onlyHighlightOpen && (isDraftEvent || !isOpen));
 
-        final fullName =
-            isOpen
-                ? 'Offene Stelle (klicken zum Zuteilen)'
-                : (tm.name.trim().isNotEmpty
-                    ? tm.name.trim()
-                    : widget.flightSchool.resolveMemberName(tm.userId));
+        final fullName = isDraftEvent
+            ? 'Entwurf – zuerst auf „Geplant“ umstellen, um Personal einzuteilen'
+            : isOpen
+            ? 'Offene Stelle (klicken zum Zuteilen)'
+            : (tm.name.trim().isNotEmpty
+                  ? tm.name.trim()
+                  : widget.flightSchool.resolveMemberName(tm.userId));
 
         final periodLabel = tm.shortPeriodLabel(
           slotCell.event.startTime,
@@ -3141,9 +3464,11 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
           opacity: dimmed ? 0.28 : 1.0,
           child: Tooltip(
             message:
-                '${slotCell.event.displayName} · ${tm.roleLabel}${periodLabel != null ? ' ($periodLabel)' : ''}\n$fullName${hasConflict ? '\n⚠ Doppelbuchung an diesem Tag!' : ''}',
+                '${slotCell.event.displayName} · ${tm.roleLabel}${periodLabel != null ? ' ($periodLabel)' : ''}\n$fullName${tm.isGuest ? ' (ohne Account)' : ''}${hasConflict ? '\n⚠ Doppelbuchung an diesem Tag!' : ''}',
             child: InkWell(
-              onTap: () => _openQuickAssignDialog(slotCell),
+              onTap: isDraftEvent
+                  ? () => widget.onEventTap(slotCell.event)
+                  : () => _openQuickAssignDialog(slotCell),
               child: Container(
                 height: row.height,
                 padding: EdgeInsets.fromLTRB(
@@ -3162,25 +3487,26 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
                       left: Radius.circular(isStart ? 6 : 0),
                       right: Radius.circular(isEnd ? 6 : 0),
                     ),
-                    border:
-                        hasConflict
-                            ? Border.all(
-                              color: AppTheme.dangerColor,
-                              width: 1.3,
-                            )
-                            : isHighlighted
-                            ? Border.all(
-                              color: AppTheme.primaryColor,
-                              width: 1.4,
-                            )
-                            : isOpen
-                            ? Border.all(
-                              color: AppTheme.dangerColor.withValues(
-                                alpha: 0.4,
-                              ),
-                              width: 0.8,
-                            )
-                            : null,
+                    border: hasConflict
+                        ? Border.all(color: AppTheme.dangerColor, width: 1.3)
+                        : isHighlighted
+                        ? Border.all(color: AppTheme.primaryColor, width: 1.4)
+                        : isDraftEvent
+                        ? Border.all(
+                            color: fg.withValues(alpha: 0.3),
+                            width: 0.8,
+                          )
+                        : isOpen
+                        ? Border.all(
+                            color: AppTheme.dangerColor.withValues(alpha: 0.4),
+                            width: 0.8,
+                          )
+                        : tm.isGuest
+                        ? Border.all(
+                            color: fg.withValues(alpha: 0.35),
+                            width: 0.8,
+                          )
+                        : null,
                   ),
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.center,
@@ -3192,6 +3518,13 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
                           color: AppTheme.dangerColor,
                         ),
                         const SizedBox(width: 2),
+                      ] else if (tm.isGuest) ...[
+                        Icon(
+                          Icons.badge_outlined,
+                          size: 10,
+                          color: fg.withValues(alpha: 0.8),
+                        ),
+                        const SizedBox(width: 2),
                       ],
                       Flexible(
                         child: Text(
@@ -3200,10 +3533,9 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             fontSize: _colW < 60 ? 10 : 11,
-                            fontWeight:
-                                isOpen || isHighlighted
-                                    ? FontWeight.w800
-                                    : FontWeight.w600,
+                            fontWeight: isOpen || isHighlighted
+                                ? FontWeight.w800
+                                : FontWeight.w600,
                             color: fg,
                           ),
                         ),
@@ -3222,49 +3554,43 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
         final hasInfo = demand > 0 || confirmed > 0;
         final covered = demand == 0 || confirmed >= demand;
         return InkWell(
-          onTap:
-              widget.onAdminAssignTandem != null
-                  ? () => widget.onAdminAssignTandem!(day)
-                  : null,
+          onTap: widget.onAdminAssignTandem != null
+              ? () => widget.onAdminAssignTandem!(day)
+              : null,
           child: Container(
             height: row.height,
             alignment: Alignment.center,
             decoration: BoxDecoration(
-              color:
-                  isDark
-                      ? const Color(0xFF162C2D).withValues(alpha: 0.65)
-                      : const Color(0xFFE6F4F1).withValues(alpha: 0.75),
+              color: isDark
+                  ? const Color(0xFF162C2D).withValues(alpha: 0.65)
+                  : const Color(0xFFE6F4F1).withValues(alpha: 0.75),
               border: bottomBorder,
             ),
-            child:
-                hasInfo
-                    ? Text(
-                      demand > 0 ? '$confirmed/$demand' : '$confirmed',
-                      style: TextStyle(
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w800,
-                        color:
-                            covered
-                                ? AppTheme.successColor
-                                : AppTheme.warningColor,
-                      ),
-                    )
-                    : const SizedBox.shrink(),
+            child: hasInfo
+                ? Text(
+                    demand > 0 ? '$confirmed/$demand' : '$confirmed',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w800,
+                      color: covered
+                          ? AppTheme.successColor
+                          : AppTheme.warningColor,
+                    ),
+                  )
+                : const SizedBox.shrink(),
           ),
         );
 
       case _TableRowKind.tandemLane:
         final laneIdx = row.tandemLaneIndex!;
-        final duty =
-            laneIdx < plan.tandemLanes.length
-                ? plan.tandemLanes[laneIdx][dayIdx]
-                : null;
+        final duty = laneIdx < plan.tandemLanes.length
+            ? plan.tandemLanes[laneIdx][dayIdx]
+            : null;
         if (duty == null) {
           return InkWell(
-            onTap:
-                widget.onAdminAssignTandem != null
-                    ? () => widget.onAdminAssignTandem!(day)
-                    : null,
+            onTap: widget.onAdminAssignTandem != null
+                ? () => widget.onAdminAssignTandem!(day)
+                : null,
             child: Container(
               height: row.height,
               decoration: BoxDecoration(border: bottomBorder),
@@ -3287,22 +3613,19 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
             duty.status == TandemDutyStatus.requestedByPilot;
         final isCancelReq =
             duty.status == TandemDutyStatus.cancellationRequested;
-        final bg =
-            isCancelReq
-                ? AppTheme.dangerBg
-                : isPending
-                ? AppTheme.warningBg
-                : (isDark ? const Color(0xFF133339) : const Color(0xFFE0F2FE));
-        final fg =
-            isCancelReq
-                ? AppTheme.dangerColor
-                : isPending
-                ? AppTheme.warningColor
-                : (isDark ? const Color(0xFF7DD3FC) : const Color(0xFF0369A1));
-        final timeHint =
-            !duty.isFullDay && _colW >= 90
-                ? ' ${duty.timeWindowLabel.replaceAll(' Uhr', '')}'
-                : '';
+        final bg = isCancelReq
+            ? AppTheme.dangerBg
+            : isPending
+            ? AppTheme.warningBg
+            : (isDark ? const Color(0xFF133339) : const Color(0xFFE0F2FE));
+        final fg = isCancelReq
+            ? AppTheme.dangerColor
+            : isPending
+            ? AppTheme.warningColor
+            : (isDark ? const Color(0xFF7DD3FC) : const Color(0xFF0369A1));
+        final timeHint = !duty.isFullDay && _colW >= 90
+            ? ' ${duty.timeWindowLabel.replaceAll(' Uhr', '')}'
+            : '';
 
         return Opacity(
           opacity: dimmed ? 0.28 : 1.0,
@@ -3329,13 +3652,9 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
                       left: Radius.circular(isStart ? 6 : 0),
                       right: Radius.circular(isEnd ? 6 : 0),
                     ),
-                    border:
-                        isHighlighted
-                            ? Border.all(
-                              color: AppTheme.primaryColor,
-                              width: 1.4,
-                            )
-                            : null,
+                    border: isHighlighted
+                        ? Border.all(color: AppTheme.primaryColor, width: 1.4)
+                        : null,
                   ),
                   child: Text(
                     '$shortName$timeHint',
@@ -3368,25 +3687,23 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
           height: row.height,
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color:
-                isDark
-                    ? const Color(0xFF1B2B1F).withValues(alpha: 0.65)
-                    : const Color(0xFFEAF7EE).withValues(alpha: 0.75),
+            color: isDark
+                ? const Color(0xFF1B2B1F).withValues(alpha: 0.65)
+                : const Color(0xFFEAF7EE).withValues(alpha: 0.75),
             border: bottomBorder,
           ),
-          child:
-              freeAvailCount > 0
-                  ? Text(
-                    '$freeAvailCount frei',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 10,
-                      fontWeight: FontWeight.w800,
-                      color: AppTheme.successColor,
-                    ),
-                  )
-                  : const SizedBox.shrink(),
+          child: freeAvailCount > 0
+              ? Text(
+                  '$freeAvailCount frei',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w800,
+                    color: AppTheme.successColor,
+                  ),
+                )
+              : const SizedBox.shrink(),
         );
 
       case _TableRowKind.memberRow:
@@ -3413,14 +3730,12 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
               '${availKind == AvailabilityKind.blackout ? '\n+ Abwesend/Urlaub gemeldet!' : ''}';
         } else if (bindings.isNotEmpty) {
           final b = bindings.first;
-          cellBg =
-              b.isTandem
-                  ? (isDark ? const Color(0xFF133339) : const Color(0xFFE0F2FE))
-                  : (isDark ? const Color(0xFF1A2C4A) : AppTheme.infoBg);
-          cellFg =
-              b.isTandem
-                  ? (isDark ? const Color(0xFF7DD3FC) : const Color(0xFF0369A1))
-                  : (isDark ? const Color(0xFF93C5FD) : AppTheme.infoColor);
+          cellBg = b.isTandem
+              ? (isDark ? const Color(0xFF133339) : const Color(0xFFE0F2FE))
+              : (isDark ? const Color(0xFF1A2C4A) : AppTheme.infoBg);
+          cellFg = b.isTandem
+              ? (isDark ? const Color(0xFF7DD3FC) : const Color(0xFF0369A1))
+              : (isDark ? const Color(0xFF93C5FD) : AppTheme.infoColor);
           text = b.isTandem ? 'Tandem' : b.label;
           tooltip += '\nEingeteilt: ${b.label} (${b.role})';
         } else if (availKind == AvailabilityKind.blackout) {
@@ -3443,34 +3758,29 @@ class _AdminYearTableViewState extends State<AdminYearTableView> {
               height: row.height,
               padding: const EdgeInsets.all(1.5),
               decoration: BoxDecoration(border: bottomBorder),
-              child:
-                  cellBg == Colors.transparent
-                      ? const SizedBox.shrink()
-                      : Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 3),
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: cellBg,
-                          borderRadius: BorderRadius.circular(5),
-                          border:
-                              isConflict
-                                  ? Border.all(
-                                    color: AppTheme.dangerColor,
-                                    width: 1,
-                                  )
-                                  : null,
-                        ),
-                        child: Text(
-                          text,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: _colW < 60 ? 9.5 : 10,
-                            fontWeight: FontWeight.w700,
-                            color: cellFg,
-                          ),
+              child: cellBg == Colors.transparent
+                  ? const SizedBox.shrink()
+                  : Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 3),
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: cellBg,
+                        borderRadius: BorderRadius.circular(5),
+                        border: isConflict
+                            ? Border.all(color: AppTheme.dangerColor, width: 1)
+                            : null,
+                      ),
+                      child: Text(
+                        text,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: _colW < 60 ? 9.5 : 10,
+                          fontWeight: FontWeight.w700,
+                          color: cellFg,
                         ),
                       ),
+                    ),
             ),
           ),
         );
@@ -3555,6 +3865,7 @@ class _RoleSlotCell {
   final String canonicalUserId;
   final int startIdx;
   final int endIdx;
+  final List<TeamMember>? teamEventSummaryMembers;
 
   const _RoleSlotCell({
     required this.event,
@@ -3563,7 +3874,10 @@ class _RoleSlotCell {
     required this.canonicalUserId,
     required this.startIdx,
     required this.endIdx,
+    this.teamEventSummaryMembers,
   });
+
+  bool get isTeamEventSummary => teamEventSummaryMembers != null;
 }
 
 class _UserDayEntry {

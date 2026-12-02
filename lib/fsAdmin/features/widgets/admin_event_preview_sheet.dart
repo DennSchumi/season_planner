@@ -120,6 +120,9 @@ class _AdminEventPreviewSheetState extends State<_AdminEventPreviewSheet> {
     if (tm.isSlot || tm.statusEnum == EventUserStatusEnum.open) {
       return ('Offen', AppTheme.dangerColor, AppTheme.dangerBg);
     }
+    if (tm.isGuest) {
+      return ('Ohne Account', const Color(0xFF475569), const Color(0xFFF1F5F9));
+    }
     if (tm.swapOffered) {
       return ('Tausch', AppTheme.swapColor, AppTheme.swapBg);
     }
@@ -408,14 +411,48 @@ class _AdminEventPreviewSheetState extends State<_AdminEventPreviewSheet> {
                           // Team-Besetzung kompakt
                           if (ev.team.isNotEmpty) ...[
                             const SizedBox(height: 14),
-                            Text(
-                              'TEAM (${ev.team.length})',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                                letterSpacing: 0.7,
-                                color: cs.onSurfaceVariant,
-                              ),
+                            Builder(
+                              builder: (_) {
+                                final confirmedCount = ev.team
+                                    .where(
+                                      (t) =>
+                                          !t.isSlot &&
+                                          (t.statusEnum ==
+                                                  EventUserStatusEnum
+                                                      .accepted_user ||
+                                              t.statusEnum ==
+                                                  EventUserStatusEnum
+                                                      .accepted_flight_school),
+                                    )
+                                    .length;
+                                final allConfirmed =
+                                    confirmedCount == ev.team.length;
+                                return Row(
+                                  children: [
+                                    Text(
+                                      'TEAM',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                        letterSpacing: 0.7,
+                                        color: cs.onSurfaceVariant,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    StatusPill(
+                                      label:
+                                          '$confirmedCount/${ev.team.length} bestätigt',
+                                      foreground: allConfirmed
+                                          ? AppTheme.successColor
+                                          : AppTheme.warningColor,
+                                      background: allConfirmed
+                                          ? AppTheme.successBg
+                                          : AppTheme.warningBg,
+                                      fontSize: 10.5,
+                                    ),
+                                  ],
+                                );
+                              },
                             ),
                             const SizedBox(height: 8),
                             SoftCard(
@@ -467,6 +504,17 @@ class _AdminEventPreviewSheetState extends State<_AdminEventPreviewSheet> {
                                                     Icons.person_outline,
                                                     size: 16,
                                                     color: AppTheme.dangerColor,
+                                                  ),
+                                                )
+                                              else if (tm.isGuest)
+                                                CircleAvatar(
+                                                  radius: 15,
+                                                  backgroundColor: cs
+                                                      .surfaceContainerHighest,
+                                                  child: Icon(
+                                                    Icons.badge_outlined,
+                                                    size: 15,
+                                                    color: cs.onSurfaceVariant,
                                                   ),
                                                 )
                                               else

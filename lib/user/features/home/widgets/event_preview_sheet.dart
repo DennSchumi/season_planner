@@ -143,6 +143,8 @@ class _EventPreviewOverlaySheetState extends State<_EventPreviewOverlaySheet> {
         ((role.checklistId != null && role.checklistId!.isNotEmpty) ||
             role.instructionIds.isNotEmpty);
     final showTimesheet = ev.status != EventStatusEnum.canceled &&
+        ev.status != EventStatusEnum.draft &&
+        !EventRoleEnum.isTeamEventRole(ev.role) &&
         fs.userRequiresTimesheet &&
         !DateTime.now().isBefore(ev.startTime);
     if (mounted && _requiresTimesheet != showTimesheet) {
@@ -1432,19 +1434,22 @@ class _EventPreviewOverlaySheetState extends State<_EventPreviewOverlaySheet> {
             child: primaryBtn(
               label: 'Zusagen',
               onPressed: () async {
+                final isTeamEvent = EventRoleEnum.isTeamEventRole(event.role);
                 final evKey = (event.eventDocId != null &&
                         event.eventDocId!.isNotEmpty)
                     ? event.eventDocId!
                     : event.id;
-                String? conflict = TandemService.findUserEventBookingConflict(
-                  userId: user.id,
-                  startTime: event.startTime,
-                  endTime: event.endTime,
-                  userEvents: user.events,
-                  userTandemDuties: user.tandemDuties,
-                  ignoreEventKey: evKey,
-                );
-                if (conflict == null) {
+                String? conflict = isTeamEvent
+                    ? null
+                    : TandemService.findUserEventBookingConflict(
+                        userId: user.id,
+                        startTime: event.startTime,
+                        endTime: event.endTime,
+                        userEvents: user.events,
+                        userTandemDuties: user.tandemDuties,
+                        ignoreEventKey: evKey,
+                      );
+                if (!isTeamEvent && conflict == null) {
                   final serverMap = await SecurityPrivacyService()
                       .checkCrossSchoolConflicts(
                     userIds: [user.id],

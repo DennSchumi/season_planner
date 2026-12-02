@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:season_planner/core/appwrite_config.dart';
+import 'package:season_planner/core/data/enums/event_role_enum.dart';
 import 'package:season_planner/core/data/enums/event_status_enum.dart';
 import 'package:season_planner/core/data/enums/membership_status_enum.dart';
 import 'package:season_planner/core/data/models/qualification_model.dart';
@@ -539,6 +540,7 @@ class _HomeTodoCardState extends State<HomeTodoCard> {
 
       // 2b) Fehlende Stundenzettel aus vergangenen Events (Lehrpersonal)
       for (final ev in pastBindingEvents) {
+        if (EventRoleEnum.isTeamEventRole(ev.role)) continue;
         final fs = fsById[ev.flightSchoolId];
         if (fs == null ||
             fs.membershipStatus != MembershipStatusEnum.active ||

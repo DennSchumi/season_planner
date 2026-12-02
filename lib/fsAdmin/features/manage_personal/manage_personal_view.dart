@@ -13,6 +13,7 @@ import 'package:season_planner/core/widgets/ux_components.dart';
 import 'package:season_planner/fsAdmin/data/models/flight_school_model_flight_school_view.dart';
 import 'package:season_planner/fsAdmin/data/models/user_summary_flight_school_view.dart';
 import 'package:season_planner/fsAdmin/features/manage_qualifications/manage_qualifications_view.dart';
+import 'package:season_planner/fsAdmin/features/widgets/link_guest_assignments_dialog.dart';
 import 'package:season_planner/fsAdmin/flight_school_provider.dart';
 import 'package:season_planner/fsAdmin/services/flight_school_service.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -571,12 +572,29 @@ class _ManagePersonalViewState extends State<ManagePersonalView> {
       await context.read<FlightSchoolProvider>().reloadFlightSchool(
             _flightSchoolService.getFlightSchool,
           );
+      if (!mounted) return;
+      final freshFs = context.read<FlightSchoolProvider>().flightSchool ?? fs;
+      final linkedMember = freshFs.findMemberByAnyId(req.id) ?? req;
+      setState(() => _busy = false);
+
+      final linkedCount = await checkAndLinkGuestAssignmentsForMember(
+        context: context,
+        flightSchool: freshFs,
+        member: linkedMember,
+      );
+      if (linkedCount > 0 && mounted) {
+        await context.read<FlightSchoolProvider>().reloadFlightSchool(
+              _flightSchoolService.getFlightSchool,
+            );
+      }
       if (mounted) {
+        final label = req.name.isEmpty ? req.mail : req.name;
+        final suffix = linkedCount > 0
+            ? ' · $linkedCount Stelle${linkedCount == 1 ? '' : 'n'} zugeordnet'
+            : '';
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(
-              "Teammitglied „${req.name.isEmpty ? req.mail : req.name}“ angenommen.",
-            ),
+            content: Text("Teammitglied „$label“ angenommen$suffix."),
           ),
         );
       }

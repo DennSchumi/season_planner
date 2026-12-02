@@ -1,6 +1,7 @@
 import 'package:appwrite/appwrite.dart';
 import 'package:flutter/foundation.dart';
 import 'package:season_planner/core/appwrite_config.dart';
+import 'package:season_planner/core/data/enums/event_role_enum.dart';
 import 'package:season_planner/core/data/enums/event_status_enum.dart';
 import 'package:season_planner/core/data/enums/event_user_status_enum.dart';
 import 'package:season_planner/core/data/models/event_model.dart';
@@ -339,12 +340,16 @@ class TandemService {
 
     // 1) Normale Events prüfen
     for (final ev in events) {
-      if (ev.status == EventStatusEnum.canceled) continue;
+      if (ev.status == EventStatusEnum.canceled ||
+          ev.status == EventStatusEnum.draft) {
+        continue;
+      }
       final overlaps =
           reqStart.isBefore(ev.endTime) && ev.startTime.isBefore(reqEnd);
       if (!overlaps) continue;
 
       if (isUserOwnEventsView) {
+        if (EventRoleEnum.isTeamEventRole(ev.role)) continue;
         if (ev.isOwnBindingAssignment) {
           return 'Bereits eingeplant: ${ev.displayName}';
         }
@@ -357,7 +362,8 @@ class TandemService {
         }
       } else {
         final assigned = ev.team.any((tm) {
-          if (tm.isSlot) return false;
+          if (!tm.hasAccount) return false;
+          if (EventRoleEnum.isTeamEventRole(tm.role)) return false;
           if (!matchesUser(tm.userId)) return false;
           final st = tm.statusEnum;
           final active = st == EventUserStatusEnum.accepted_flight_school ||
@@ -413,7 +419,11 @@ class TandemService {
 
     // 1) Andere zeitgleiche Events (bereits eingeteilt, beworben oder Tausch angefragt)
     for (final ev in userEvents) {
-      if (ev.status == EventStatusEnum.canceled) continue;
+      if (ev.status == EventStatusEnum.canceled ||
+          ev.status == EventStatusEnum.draft) {
+        continue;
+      }
+      if (EventRoleEnum.isTeamEventRole(ev.role)) continue;
       final evKey = keyOf(ev);
       if (ignoreEventKey != null &&
           ignoreEventKey.isNotEmpty &&
@@ -484,13 +494,17 @@ class TandemService {
           (ev.id == ignoreEventId || ev.eventDocId == ignoreEventId)) {
         continue;
       }
-      if (ev.status == EventStatusEnum.canceled) continue;
+      if (ev.status == EventStatusEnum.canceled ||
+          ev.status == EventStatusEnum.draft) {
+        continue;
+      }
       final overlaps =
           startTime.isBefore(ev.endTime) && ev.startTime.isBefore(endTime);
       if (!overlaps) continue;
 
       final booked = ev.team.any((tm) {
-        if (tm.isSlot) return false;
+        if (!tm.hasAccount) return false;
+        if (EventRoleEnum.isTeamEventRole(tm.role)) return false;
         if (!matchesUser(tm.userId)) return false;
         final st = tm.statusEnum;
         if (st == EventUserStatusEnum.denied_user ||

@@ -506,6 +506,31 @@ class AuthService {
     } catch (_) {}
   }
 
+  /// Prüft, ob für das aktuelle Appwrite-Konto bereits ein Passwort gesetzt ist
+  /// (bei reinen OAuth-Konten z. B. Google/Apple ist `passwordUpdate` leer).
+  Future<bool> hasPasswordSet() async {
+    try {
+      final user = await account.get();
+      return user.passwordUpdate.trim().isNotEmpty;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  /// Ändert das Passwort des aktuell angemeldeten Benutzers.
+  /// Wenn bereits ein Passwort existiert, verlangt Appwrite serverseitig [oldPassword].
+  Future<void> changePassword({
+    required String newPassword,
+    String? oldPassword,
+  }) async {
+    await account.updatePassword(
+      password: newPassword,
+      oldPassword: (oldPassword != null && oldPassword.isNotEmpty)
+          ? oldPassword
+          : null,
+    );
+  }
+
   /// Sendet eine Passwort-Zurücksetzen-E-Mail über Appwrite Auth Recovery.
   Future<void> resetPassword(String email) async {
     final cfg = AppwriteConfig();
@@ -557,6 +582,18 @@ class AuthService {
           msg.contains('invalid token') ||
           msg.contains('expired')) {
         return 'Der Code bzw. Link ist ungültig oder abgelaufen. Bitte fordere einen neuen an.';
+      }
+      if (type.contains('invalid_credentials') ||
+          msg.contains('invalid credentials')) {
+        return 'Das aktuelle Passwort ist nicht korrekt.';
+      }
+      if (type.contains('password_recently_used') ||
+          msg.contains('recently used')) {
+        return 'Dieses Passwort wurde kürzlich bereits verwendet. Bitte wähle ein anderes.';
+      }
+      if (type.contains('password_personal_data') ||
+          msg.contains('personal data')) {
+        return 'Das Passwort darf keine persönlichen Daten (z. B. Name oder E-Mail) enthalten.';
       }
       if (msg.contains('password') && msg.contains('8')) {
         return 'Das neue Passwort muss mindestens 8 Zeichen lang sein.';

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:season_planner/core/data/enums/event_role_enum.dart';
 import 'package:season_planner/core/data/enums/event_user_status_enum.dart';
 import 'package:season_planner/core/data/models/event_model.dart';
 import 'package:season_planner/core/data/models/planning_period_model.dart';
@@ -125,6 +126,7 @@ class _EventDetailViewState extends State<EventDetailView> {
   }
 
   String? _bookingConflictFor(Event activeEvent) {
+    if (EventRoleEnum.isTeamEventRole(activeEvent.role)) return null;
     final evKey = (activeEvent.eventDocId != null &&
             activeEvent.eventDocId!.isNotEmpty)
         ? activeEvent.eventDocId!
@@ -140,6 +142,7 @@ class _EventDetailViewState extends State<EventDetailView> {
   }
 
   Future<String?> _checkFullBookingConflict(Event activeEvent) async {
+    if (EventRoleEnum.isTeamEventRole(activeEvent.role)) return null;
     final local = _bookingConflictFor(activeEvent);
     if (local != null) return local;
     final evKey = (activeEvent.eventDocId != null &&
@@ -691,58 +694,175 @@ class _EventDetailViewState extends State<EventDetailView> {
             // und NUR bei Events, bei denen der Nutzer selbst eingeplant ist!
             if (canSeeOtherTeamPositions) ...[
               const SizedBox(height: 12),
-              _SectionCard(
-                title: "Team",
-                children:
-                    event.team.isEmpty
-                        ? [
-                          Text(
-                            "Noch keine weiteren Teammitglieder eingeteilt.",
-                            style: TextStyle(
-                              color:
-                                  Theme.of(
-                                    context,
-                                  ).colorScheme.onSurfaceVariant,
-                            ),
-                          ),
-                        ]
-                        : event.team
-                            .map(
-                              (t) => Padding(
+              Builder(
+                builder: (context) {
+                  final total = event.team.length;
+                  final confirmed =
+                      event.team
+                          .where(
+                            (t) =>
+                                !t.isSlot &&
+                                (t.statusEnum ==
+                                        EventUserStatusEnum.accepted_user ||
+                                    t.statusEnum ==
+                                        EventUserStatusEnum
+                                            .accepted_flight_school),
+                          )
+                          .length;
+                  final allConfirmed = total > 0 && confirmed == total;
+                  return _SectionCard(
+                    title: "Team",
+                    trailing:
+                        total > 0
+                            ? StatusPill(
+                              label: '$confirmed/$total bestätigt',
+                              foreground:
+                                  allConfirmed
+                                      ? AppTheme.successColor
+                                      : AppTheme.warningColor,
+                              background:
+                                  allConfirmed
+                                      ? AppTheme.successBg
+                                      : AppTheme.warningBg,
+                              fontSize: 11,
+                            )
+                            : null,
+                    children:
+                        event.team.isEmpty
+                            ? [
+                              Text(
+                                "Noch keine weiteren Teammitglieder eingeteilt.",
+                                style: TextStyle(
+                                  color:
+                                      Theme.of(
+                                        context,
+                                      ).colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ]
+                            : event.team.map((t) {
+                              final st = t.statusEnum;
+                              final isOpen =
+                                  t.isSlot || st == EventUserStatusEnum.open;
+                              final (
+                                String stLabel,
+                                Color stFg,
+                                Color stBg,
+                                IconData stIcon,
+                              ) =
+                                  isOpen
+                                      ? (
+                                        'Offen',
+                                        AppTheme.dangerColor,
+                                        AppTheme.dangerBg,
+                                        Icons.person_outline,
+                                      )
+                                      : switch (st) {
+                                        EventUserStatusEnum.accepted_user ||
+                                        EventUserStatusEnum
+                                            .accepted_flight_school => (
+                                          'Bestätigt',
+                                          AppTheme.successColor,
+                                          AppTheme.successBg,
+                                          Icons.check_circle_outline_rounded,
+                                        ),
+                                        EventUserStatusEnum.pending_user ||
+                                        EventUserStatusEnum
+                                            .pending_flight_school => (
+                                          'Ausstehend',
+                                          AppTheme.warningColor,
+                                          AppTheme.warningBg,
+                                          Icons.schedule_rounded,
+                                        ),
+                                        EventUserStatusEnum
+                                            .user_requests_change => (
+                                          'Ersatz gesucht',
+                                          AppTheme.warningColor,
+                                          AppTheme.warningBg,
+                                          Icons.swap_horiz_rounded,
+                                        ),
+                                        EventUserStatusEnum.denied_user ||
+                                        EventUserStatusEnum
+                                            .denied_flight_school => (
+                                          'Abgelehnt',
+                                          AppTheme.dangerColor,
+                                          AppTheme.dangerBg,
+                                          Icons.cancel_outlined,
+                                        ),
+                                        _ => (
+                                          'Offen',
+                                          AppTheme.dangerColor,
+                                          AppTheme.dangerBg,
+                                          Icons.person_outline,
+                                        ),
+                                      };
+                              final period = t.shortPeriodLabel(
+                                event.fullEventStartTime ?? event.startTime,
+                                event.fullEventEndTime ?? event.endTime,
+                              );
+                              final roleSub =
+                                  period != null
+                                      ? '${t.roleLabel} · $period'
+                                      : t.roleLabel;
+                              return Padding(
                                 padding: const EdgeInsets.only(bottom: 10),
                                 child: Row(
                                   children: [
                                     UserAvatar(
                                       avatarUrl: t.avatarUrl,
-                                      name: t.isSlot ? '' : t.name,
+                                      name: isOpen ? '' : t.name,
                                       radius: 15,
-                                      isOpenSlot: t.isSlot,
+                                      isOpenSlot: isOpen,
                                     ),
                                     const SizedBox(width: 10),
                                     Expanded(
-                                      child: Text(
-                                        t.isSlot
-                                            ? 'Offene Stelle'
-                                            : (t.name.isEmpty
-                                                ? 'Teammitglied'
-                                                : t.name),
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            isOpen
+                                                ? 'Offene Stelle'
+                                                : (t.name.isEmpty
+                                                    ? 'Teammitglied'
+                                                    : t.name),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.w700,
+                                              fontSize: 13.5,
+                                            ),
+                                          ),
+                                          Text(
+                                            roleSub,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w500,
+                                              color:
+                                                  Theme.of(context)
+                                                      .colorScheme
+                                                      .onSurfaceVariant,
+                                            ),
+                                          ),
+                                        ],
                                       ),
                                     ),
-                                    Text(
-                                      t.roleLabel,
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.w600,
-                                        color:
-                                            Theme.of(
-                                              context,
-                                            ).colorScheme.onSurfaceVariant,
-                                      ),
+                                    const SizedBox(width: 8),
+                                    StatusPill(
+                                      icon: stIcon,
+                                      label: stLabel,
+                                      foreground: stFg,
+                                      background: stBg,
+                                      fontSize: 11,
                                     ),
                                   ],
                                 ),
-                              ),
-                            )
-                            .toList(),
+                              );
+                            }).toList(),
+                  );
+                },
               ),
             ],
             if (!isStage1Preview && (isOwnBinding || effectiveStage >= 2)) ...[
@@ -841,6 +961,7 @@ class _HeaderCard extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     final (assignLabel, assignFg, assignBg) = _assignmentPillStyle();
     final (stageLabel, stageFg, stageBg) = switch (effectiveStage) {
+      0 => ('Stufe 0 – Entwurf', const Color(0xFF475569), const Color(0xFFF1F5F9)),
       1 => ('Stufe 1 – Verfügbarkeit', AppTheme.stage1Color, AppTheme.stage1Bg),
       2 => ('Stufe 2 – Bewerbung', AppTheme.infoColor, AppTheme.infoBg),
       _ => ('Stufe 3 – Produktion', AppTheme.textSecondary, AppTheme.backgroundColor),
@@ -1267,9 +1388,14 @@ class _BottomActionBar extends StatelessWidget {
 
 class _SectionCard extends StatelessWidget {
   final String title;
+  final Widget? trailing;
   final List<Widget> children;
 
-  const _SectionCard({required this.title, required this.children});
+  const _SectionCard({
+    required this.title,
+    this.trailing,
+    required this.children,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -1280,14 +1406,21 @@ class _SectionCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            title,
-            style: TextStyle(
-              fontSize: 15.5,
-              fontWeight: FontWeight.w800,
-              color: cs.onSurface,
-              letterSpacing: -0.2,
-            ),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w800,
+                    color: cs.onSurface,
+                    letterSpacing: -0.2,
+                  ),
+                ),
+              ),
+              if (trailing != null) trailing!,
+            ],
           ),
           const SizedBox(height: 12),
           ...children,

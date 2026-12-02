@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:season_planner/core/data/enums/event_role_enum.dart';
+import 'package:season_planner/core/data/enums/event_status_enum.dart';
 import 'package:season_planner/core/data/enums/event_user_status_enum.dart';
 import 'package:season_planner/core/data/models/tandem_model.dart';
 import 'package:season_planner/core/theme.dart';
@@ -88,6 +90,11 @@ class _MemberStatisticsViewState extends State<MemberStatisticsView> {
     }
 
     for (final ev in filteredEvents) {
+      if (ev.status == EventStatusEnum.canceled ||
+          ev.status == EventStatusEnum.draft ||
+          fs.effectiveStageFor(ev) == 0) {
+        continue;
+      }
       final eventDays =
           ev.endTime
               .difference(
@@ -100,7 +107,8 @@ class _MemberStatisticsViewState extends State<MemberStatisticsView> {
               .inDays +
           1;
       for (final tm in ev.team) {
-        if (tm.isSlot) continue;
+        if (!tm.hasAccount) continue;
+        if (EventRoleEnum.isTeamEventRole(tm.role)) continue;
         final status = tm.statusEnum;
         final accepted =
             status == EventUserStatusEnum.accepted_user ||

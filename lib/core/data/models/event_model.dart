@@ -362,7 +362,19 @@ class TeamMember {
     );
   }
 
-  bool get isSlot => userId.isEmpty || userId.startsWith('slot_');
+  /// True, wenn ein echtes Benutzerkonto (Appwrite User-ID) zugewiesen ist.
+  bool get hasAccount =>
+      userId.trim().isNotEmpty && !userId.startsWith('slot_');
+
+  /// True, wenn ein Platzhalter-Name ohne Account eingetragen wurde.
+  bool get isGuest =>
+      !hasAccount &&
+      !userId.startsWith('slot_') &&
+      name.trim().isNotEmpty &&
+      status != EventUserStatusEnum.open.name;
+
+  /// True, wenn die Stelle komplett offen/unbesetzt ist (weder Account noch Platzhalter-Name).
+  bool get isSlot => !hasAccount && !isGuest;
 
   EventUserStatusEnum? get statusEnum {
     try {

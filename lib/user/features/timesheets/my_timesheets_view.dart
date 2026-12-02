@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:season_planner/core/data/enums/event_role_enum.dart';
 import 'package:season_planner/core/data/enums/event_status_enum.dart';
 import 'package:season_planner/core/data/enums/event_user_status_enum.dart';
 import 'package:season_planner/core/data/models/event_model.dart';
@@ -195,7 +196,10 @@ class _MyTimesheetsViewState extends State<MyTimesheetsView> {
 
     // Offene (noch nicht abgesendete) pflichtige Events ermitteln
     final openEvents = user.events.where((ev) {
-      if (!ev.isOwnBindingAssignment || ev.status == EventStatusEnum.canceled) {
+      if (!ev.isOwnBindingAssignment ||
+          ev.status == EventStatusEnum.canceled ||
+          ev.status == EventStatusEnum.draft ||
+          EventRoleEnum.isTeamEventRole(ev.role)) {
         return false;
       }
       if (ev.startTime.isAfter(now)) return false;

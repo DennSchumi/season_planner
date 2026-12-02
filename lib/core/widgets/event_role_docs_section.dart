@@ -42,7 +42,11 @@ class _EventRoleDocsSectionState extends State<EventRoleDocsSection> {
   EventTimesheet? _timesheet;
 
   bool get _showTimesheet {
-    if (widget.event.status == EventStatusEnum.canceled) return false;
+    if (widget.event.status == EventStatusEnum.canceled ||
+        widget.event.status == EventStatusEnum.draft) {
+      return false;
+    }
+    if (EventRoleEnum.isTeamEventRole(widget.event.role)) return false;
     if (!widget.flightSchool.userRequiresTimesheet) return false;
     return !DateTime.now().isBefore(widget.event.startTime);
   }

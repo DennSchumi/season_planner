@@ -556,12 +556,36 @@ class DatabaseService {
             ],
             Query.orderAsc('start_time'),
           ];
-          final schoolEventRows = await listAllRows(
+          final rawSchoolEventRows = await listAllRows(
             tablesDB,
             databaseId: flightSchool.databaseId,
             tableId: flightSchool.eventsCollectionId,
             queries: eventQueries,
           );
+          // Entwürfe (Eventstatus „Entwurf“ ODER Planungsstufe 0 „Entwurf“) sind
+          // ausschließlich für Admins sichtbar (niemals im Team-Kalender,
+          // auch nicht ausgegraut oder in Benachrichtigungen/To-Dos).
+          final schoolEventRows = rawSchoolEventRows.where((ev) {
+            if (EventStatusEnum.parse(ev.data['status']) ==
+                EventStatusEnum.draft) {
+              return false;
+            }
+            final startParsed = DateTime.tryParse(
+              (ev.data['start_time'] ?? '').toString(),
+            );
+            if (startParsed != null) {
+              final period = resolvePlanningPeriod(
+                flightSchool.planningPeriods,
+                startParsed,
+                fallbackPeriodId:
+                    (ev.data['planning_period_id'] ?? '').toString(),
+              );
+              if (period?.stage == PlanningStage.draft) {
+                return false;
+              }
+            }
+            return true;
+          }).toList();
           if (schoolEventRows.isEmpty) return schoolEvents;
 
           final eventDataById = <String, Map<String, dynamic>>{
@@ -640,7 +664,7 @@ class DatabaseService {
             for (final item in rawList) {
               final tm = TeamMember.fromMap(item.data);
               rawByEvent.putIfAbsent(evId, () => []).add(tm);
-              if (!tm.isSlot && tm.userId.trim().isNotEmpty) {
+              if (tm.hasAccount) {
                 allMemberUserIds.add(tm.userId.trim());
               }
             }
@@ -662,9 +686,9 @@ class DatabaseService {
 
           for (final entry in rawByEvent.entries) {
             teamCache[entry.key] = entry.value
-                .map((m) => m.isSlot
-                    ? m
-                    : m.copyWith(avatarUrl: avatarByUserId[m.userId] ?? ''))
+                .map((m) => m.hasAccount
+                    ? m.copyWith(avatarUrl: avatarByUserId[m.userId] ?? '')
+                    : m)
                 .toList();
           }
 
@@ -702,7 +726,14 @@ class DatabaseService {
               try {
                 final data = item.data;
                 final assignedUserId = (data['user_id'] ?? '').toString();
+                final assignedName = (data['name'] ?? '').toString().trim();
                 final swapOffered = data['swap_offered'] == true;
+
+                // Platzhalter-Stellen (Name ohne Account) gelten als besetzt
+                // und dürfen nicht als offene Bewerbungsstellen erscheinen.
+                if (assignedUserId.isEmpty && assignedName.isNotEmpty) {
+                  continue;
+                }
 
                 // Nur eigene Zuweisungen, offene Slots oder zum Tausch angebotene Plätze
                 if (assignedUserId.isNotEmpty &&
@@ -1356,8 +1387,8 @@ class DatabaseService {
         tableId: fs.teamAssignmentsEventsCollectionId,
         rowId: ID.unique(),
         data: {
-          "user_id": tm.isSlot ? "" : tm.userId,
-          "name": tm.isSlot ? "" : tm.name,
+          "user_id": tm.hasAccount ? tm.userId : "",
+          "name": tm.isSlot ? "" : tm.name.trim(),
           "role": tm.role,
           "status": tm.status,
           "events": created.id,
@@ -1517,8 +1548,8 @@ class DatabaseService {
               ? existingById[existingId]
               : null;
 
-      final nextUserId = tm.isSlot ? "" : tm.userId;
-      final nextName = tm.isSlot ? "" : tm.name;
+      final nextUserId = tm.hasAccount ? tm.userId : "";
+      final nextName = tm.isSlot ? "" : tm.name.trim();
       final nextStartIso = tm.assignmentStart?.toIso8601String();
       final nextEndIso = tm.assignmentEnd?.toIso8601String();
 

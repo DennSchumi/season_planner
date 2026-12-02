@@ -3596,7 +3596,23 @@ class _EventBarStyle {
       );
     }
 
+    if (event.planningStage == 0 &&
+        event.status != EventStatusEnum.canceled &&
+        event.status != EventStatusEnum.done) {
+      return const _EventBarStyle(
+        Color(0xFFF1F5F9),
+        Color(0xFF475569),
+        Color(0xFF94A3B8),
+      );
+    }
+
     switch (event.status) {
+      case EventStatusEnum.draft:
+        return const _EventBarStyle(
+          Color(0xFFF1F5F9),
+          Color(0xFF475569),
+          Color(0xFF94A3B8),
+        );
       case EventStatusEnum.provisional:
         return const _EventBarStyle(
           AppTheme.successBg,
