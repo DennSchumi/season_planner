@@ -1,6 +1,6 @@
 # Tragegurt – Season Planner: Projektdokumentation
 
-> **Stand:** 12.12.2026 · **App-Version:** `1.0.6+7` · **Repository:** `https://github.com/DennSchumi/season_planner`  
+> **Stand:** 13.12.2026 · **App-Version:** `1.0.7+8` · **Repository:** `https://github.com/DennSchumi/season_planner`  
 > **Plattformen:** Flutter Web, Android (`com.tragegurt.seasonplanner`), iOS (`com.tragegurt.seasonplanner`)  
 > **Backend:** Self-Hosted Appwrite 2.x (`https://appwrite.tragegurt.com/v1`, Projekt-ID: `tragegurt`)
 
@@ -542,6 +542,15 @@ Alle 4 Functions liegen versioniert unter `appwrite_functions/`, laufen auf **`n
 
 ## 9. Codebase-Struktur
 
+### 9.1 Lokale Workspace-Aufteilung (`Tragegurt/`)
+```text
+Tragegurt/
+├── season_planner/                    # Haupt-App (dieses Repository)
+├── inventar_manager/                  # Eigenständiges Git-Repository (App für Material-/Inventarverwaltung)
+└── website/                           # Statische Produktwebsite (tragegurt.com, Appwrite Site `tragegurt_web`)
+```
+
+### 9.2 Repository-Struktur (`season_planner/`)
 ```text
 season_planner/
 ├── .github/workflows/
@@ -552,8 +561,9 @@ season_planner/
 │   ├── ics_feed/                      # iCalendar-Feed (ics.tragegurt.com)
 │   ├── push_notifier/                 # Event-getriggerter FCM-Push-Versand
 │   └── tragegurt_security/            # AuthZ, Admin-Aktionen, DSGVO, Cron
-├── docs/                              # Projektdokumentation, UX/Code-Reviews, iOS-Setup
+├── docs/                              # PROJEKTDOKUMENTATION.md & ios_release_setup.md
 ├── play_store_assets/                 # Store-Icon, Feature Graphic, Store-Texte
+├── test/                              # Unit-Tests (`domain_models_test.dart`)
 ├── lib/
 │   ├── main.dart                      # App-Einstieg, /reset-password-Routing, Session-Check
 │   ├── core/
@@ -572,7 +582,7 @@ season_planner/
 │   ├── user/
 │   │   ├── user_provider.dart         # Zentraler Nutzer-State
 │   │   ├── services/                  # DatabaseService, UserBadgeStateService
-│   │   └── features/                  # Home, Calendar, CurrentEvent, Account, Availability,
+│   │   └── features/                  # Home, Calendar, Account, Availability,
 │   │                                  # Qualifications, Timesheets, News/To-Dos
 │   └── fsAdmin/
 │       ├── flight_school_provider.dart# Zentraler Flugschul-Admin-State
@@ -581,9 +591,10 @@ season_planner/
 │                                      # ManagePersonal, ManageRoles, ManageQualifications, ManagePlanning,
 │                                      # ManageTandem, ManageTimesheets, AuditExports, Statistics, AuditLog,
 │                                      # EventUpsertView, AdminEventPreviewSheet, LinkGuestAssignmentsDialog
-├── android/                           # Android-Projekt (compileSdk 36, minSdk 23, JDK 17)
+├── android/                           # Android-Projekt (compileSdk 36, minSdk 23, JDK 17, Adaptive Icons)
 ├── ios/                               # iOS-Projekt (CocoaPods, FCM/APNs)
 ├── web/                               # Web-Entry (`index.html`, Service Worker, Icons)
+├── README.md                          # Repository-Einstieg & Quickstart
 └── pubspec.yaml                       # Versionierung (`version: X.Y.Z+build`) & Abhängigkeiten
 ```
 
@@ -592,7 +603,7 @@ season_planner/
 ## 10. Build-, CI/CD- & Release-Prozess
 
 ### 10.1 Versionierung & Git-Workflow
-- **Version:** In `pubspec.yaml` als `MAJOR.MINOR.PATCH+BUILD` (aktuell `1.0.6+7`). Jedes Play-Store-/TestFlight-Upload erfordert einen strikt höheren `+BUILD`-Code.
+- **Version:** In `pubspec.yaml` als `MAJOR.MINOR.PATCH+BUILD` (aktuell `1.0.7+8`). Jedes Play-Store-/TestFlight-Upload erfordert einen strikt höheren `+BUILD`-Code.
 - **Branches:** Entwicklung auf `inventorymanager`; `main` wird per Fast-Forward synchronisiert.
 - **Wichtige lokale Windows/Google-Drive-Regel:** Da das lokale Repository auf `G:\Meine Ablage\...` liegt, niemals `git checkout main` ausführen (Dateisperrkonflikte durch Google Drive). Stattdessen immer ohne Working-Tree-Wechsel synchronisieren:
   ```powershell

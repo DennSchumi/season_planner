@@ -14,7 +14,7 @@ import 'package:season_planner/core/widgets/timesheet_runner_view.dart';
 import 'package:season_planner/core/widgets/ux_components.dart';
 import 'package:season_planner/user/data/models/flight_school_model_user_view.dart';
 
-/// Zeigt in `EventDetailView` und `CurrentEventView` automatisch die zur
+/// Zeigt in `EventDetailView` automatisch die zur
 /// zugewiesenen Rolle gehörenden Arbeitsanweisungen und die interaktive Checkliste an.
 class EventRoleDocsSection extends StatefulWidget {
   final Event event;

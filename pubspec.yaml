@@ -50,10 +50,6 @@ flutter_launcher_icons:
   ios: true
   web:
     generate: true
-  windows:
-    generate: true
-  macos:
-    generate: true
 
 
 flutter_native_splash:
