@@ -58,6 +58,82 @@ class RoleDocument {
 
   List<ChecklistItem> parseChecklistItems() =>
       parseChecklistMarkdown(contentMd);
+
+  /// Allgemeine Dokumentverweise außerhalb der einzelnen Checklisten-Aufgaben
+  /// (z. B. einleitende Hinweise oder ein Abschnitt „Verknüpfte Dokumente“).
+  List<RoleDocumentRef> parseHeaderDocumentRefs() =>
+      parseChecklistHeaderDocumentRefs(contentMd);
+
+  /// Alle im gesamten Markdown-Inhalt referenzierten Dokument-IDs (`doc://<id>`).
+  Set<String> get referencedDocumentIds =>
+      extractAllReferencedDocumentIds(contentMd);
+}
+
+/// Eine Referenz auf eine andere Arbeitsanweisung oder Checkliste derselben Flugschule,
+/// gespeichert im Markdown als `[Anzeigetext](doc://<dokumentId>)`.
+class RoleDocumentRef {
+  final String documentId;
+  final String label;
+
+  const RoleDocumentRef({
+    required this.documentId,
+    required this.label,
+  });
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RoleDocumentRef &&
+          documentId == other.documentId &&
+          label == other.label;
+
+  @override
+  int get hashCode => Object.hash(documentId, label);
+}
+
+/// Erkennt interne Dokumentverweise im Format `[Anzeigetext](doc://<dokumentId>)`.
+final RegExp roleDocumentLinkRegex = RegExp(
+  r'\[([^\]]+)\]\(\s*doc://([^\s)]+)\s*\)',
+  caseSensitive: false,
+);
+
+/// Extrahiert alle eindeutigen Dokumentverweise (in Reihenfolge des Auftretens) aus einem Text.
+List<RoleDocumentRef> extractRoleDocumentRefs(String text) {
+  final refs = <RoleDocumentRef>[];
+  final seenIds = <String>{};
+  for (final m in roleDocumentLinkRegex.allMatches(text)) {
+    final label = (m.group(1) ?? '').trim();
+    final docId = (m.group(2) ?? '').trim();
+    if (docId.isEmpty || !seenIds.add(docId)) continue;
+    refs.add(
+      RoleDocumentRef(
+        documentId: docId,
+        label: label.isNotEmpty ? label : docId,
+      ),
+    );
+  }
+  return refs;
+}
+
+/// Gibt die Menge aller referenzierten Dokument-IDs in einem Markdown-Text zurück.
+Set<String> extractAllReferencedDocumentIds(String markdown) {
+  return roleDocumentLinkRegex
+      .allMatches(markdown)
+      .map((m) => (m.group(2) ?? '').trim())
+      .where((id) => id.isNotEmpty)
+      .toSet();
+}
+
+/// Wandelt `[Anzeigetext](doc://<id>)` in reinen, lesbaren Klartext (`Anzeigetext`) um,
+/// z. B. für unterschriebene Protokolle, Übersichten und PDF-Exporte.
+String formatChecklistItemPlainText(String text) {
+  return text
+      .replaceAllMapped(
+        roleDocumentLinkRegex,
+        (m) => (m.group(1) ?? '').trim(),
+      )
+      .replaceAll(RegExp(r'\s{2,}'), ' ')
+      .trim();
 }
 
 class ChecklistItem {
@@ -72,6 +148,12 @@ class ChecklistItem {
     required this.text,
     this.checked = false,
   });
+
+  /// Alle im Text dieses Checklisten-Punkts enthaltenen Dokumentverweise (`doc://`).
+  List<RoleDocumentRef> get documentRefs => extractRoleDocumentRefs(text);
+
+  /// Lesbarer Text ohne technische `(doc://<id>)`-Syntax.
+  String get displayText => formatChecklistItemPlainText(text);
 
   ChecklistItem copyWith({
     String? id,
@@ -164,6 +246,36 @@ List<ChecklistItem> parseChecklistMarkdown(String markdown) {
   }
 
   return taskItems.isNotEmpty ? taskItems : fallbackBulletItems;
+}
+
+/// Extrahiert allgemeine Dokumentverweise (`[Titel](doc://<id>)`), die außerhalb
+/// der einzelnen Checklisten-Aufgaben stehen (z. B. im Kopfbereich oder unter
+/// `## Verknüpfte Dokumente`).
+List<RoleDocumentRef> parseChecklistHeaderDocumentRefs(String markdown) {
+  final lines = const LineSplitter().convert(markdown);
+  final taskRegex = RegExp(r'^\s*[-*+]\s+\[([ xX])\]\s+(.+)$');
+  final bulletRegex = RegExp(r'^\s*(?:[-*+]|\d+[.)])\s+(.+)$');
+
+  final hasExplicitTasks = lines.any((l) => taskRegex.hasMatch(l.trimRight()));
+  final refs = <RoleDocumentRef>[];
+  final seenIds = <String>{};
+
+  for (final rawLine in lines) {
+    final line = rawLine.trimRight();
+    if (line.trim().isEmpty) continue;
+    final isItemLine = hasExplicitTasks
+        ? taskRegex.hasMatch(line)
+        : bulletRegex.hasMatch(line);
+    if (isItemLine) continue;
+
+    for (final ref in extractRoleDocumentRefs(line)) {
+      if (seenIds.add(ref.documentId)) {
+        refs.add(ref);
+      }
+    }
+  }
+
+  return refs;
 }
 
 enum ChecklistCompletionStatus {

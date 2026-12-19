@@ -18,12 +18,14 @@ class YourEventsWidget extends StatefulWidget {
   final List<Event> events;
   final List<TandemDutyBundle> tandemBundles;
   final VoidCallback? onOpenOpportunitiesTap;
+  final ScrollController? scrollController;
 
   const YourEventsWidget({
     super.key,
     required this.events,
     this.tandemBundles = const [],
     this.onOpenOpportunitiesTap,
+    this.scrollController,
   });
 
   @override
@@ -143,6 +145,7 @@ class _YourEventsWidgetState extends State<YourEventsWidget> {
     final cs = Theme.of(context).colorScheme;
 
     return ListView(
+      controller: widget.scrollController,
       padding: const EdgeInsets.fromLTRB(12, 6, 12, 104),
       children: [
         if (nextEvent != null)

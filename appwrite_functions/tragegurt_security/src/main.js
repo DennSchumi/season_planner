@@ -1,5 +1,8 @@
+import crypto from 'node:crypto';
 import {
+  Account,
   Client,
+  Messaging,
   TablesDB,
   Storage,
   Teams,
@@ -16,6 +19,11 @@ const INV_DB = 'inventory_db';
 
 const QUAL_DOCS_BUCKET = 'qualification_documents';
 const USER_AVATARS_BUCKET = 'user_avatars';
+const EMAIL_CHALLENGES_TABLE = 'email_change_challenges';
+const EMAIL_CHANGE_TTL_MS = 15 * 60 * 1000; // 15 Minuten
+const EMAIL_CHANGE_COOLDOWN_MS = 60 * 1000; // 60 Sekunden
+const EMAIL_CHANGE_MAX_ATTEMPTS = 5;
+const TEMP_EMAIL_TARGET_PREFIX = 'ec_tmp_';
 
 async function listAllRows(tablesDB, databaseId, tableId, baseQueries = []) {
   const all = [];
@@ -1339,25 +1347,505 @@ async function runRetentionCleanup(tablesDB, usersApi, log) {
     log(`stale auth users retention warning: ${e}`);
   }
 
-  return { ok: true, deletedAuditLogs, deletedStaleAccounts };
+  let deletedExpiredChallenges = 0;
+  try {
+    const expired = await listAllRows(tablesDB, CORE_DB, EMAIL_CHALLENGES_TABLE, [
+      Query.lessThan('expires_at', new Date(now).toISOString()),
+    ]);
+    for (const row of expired) {
+      try {
+        await tablesDB.deleteRow({
+          databaseId: CORE_DB,
+          tableId: EMAIL_CHALLENGES_TABLE,
+          rowId: row.$id,
+        });
+        deletedExpiredChallenges++;
+      } catch (_) {}
+    }
+  } catch (e) {
+    log(`email_change_challenges retention warning: ${e}`);
+  }
+
+  return {
+    ok: true,
+    deletedAuditLogs,
+    deletedStaleAccounts,
+    deletedExpiredChallenges,
+  };
+}
+
+function escapeHtml(raw) {
+  return String(raw || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function hashEmailOtp(salt, code) {
+  return crypto
+    .createHash('sha256')
+    .update(`${salt}:${code}`)
+    .digest('hex');
+}
+
+function safeEqualHex(a, b) {
+  const bufA = Buffer.from(String(a || ''), 'utf8');
+  const bufB = Buffer.from(String(b || ''), 'utf8');
+  if (bufA.length === 0 || bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+async function verifyUserPasswordServerSide({
+  endpoint,
+  projectId,
+  usersApi,
+  userId,
+  email,
+  password,
+}) {
+  const authClient = new Client().setEndpoint(endpoint).setProject(projectId);
+  const tempAccount = new Account(authClient);
+  try {
+    const session = await tempAccount.createEmailPasswordSession({
+      email,
+      password,
+    });
+    if (session?.$id) {
+      try {
+        await usersApi.deleteSession({ userId, sessionId: session.$id });
+      } catch (_) {}
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function cleanupOldTempEmailTargets(usersApi, userId) {
+  try {
+    const res = await usersApi.listTargets({
+      userId,
+      queries: [Query.limit(100)],
+    });
+    const cutoffMs = Date.now() - 10 * 60 * 1000; // älter als 10 Min.
+    for (const t of res.targets || []) {
+      const name = String(t.name || '');
+      if (!name.startsWith(TEMP_EMAIL_TARGET_PREFIX)) continue;
+      const createdMs = Date.parse(t.$createdAt || '');
+      if (Number.isFinite(createdMs) && createdMs < cutoffMs) {
+        try {
+          await usersApi.deleteTarget({ userId, targetId: t.$id });
+        } catch (_) {}
+      }
+    }
+  } catch (_) {}
+}
+
+async function sendEmailToArbitraryAddress({
+  usersApi,
+  messaging,
+  userId,
+  recipientEmail,
+  subject,
+  htmlContent,
+  tag,
+}) {
+  await cleanupOldTempEmailTargets(usersApi, userId);
+  const target = await usersApi.createTarget({
+    userId,
+    targetId: ID.unique(),
+    providerType: 'email',
+    identifier: recipientEmail,
+    name: `${TEMP_EMAIL_TARGET_PREFIX}${tag}_${Date.now()}`,
+  });
+
+  await messaging.createEmail({
+    messageId: ID.unique(),
+    subject,
+    content: htmlContent,
+    targets: [target.$id],
+    html: true,
+  });
+}
+
+async function handleRequestEmailChange({
+  endpoint,
+  projectId,
+  tablesDB,
+  usersApi,
+  messaging,
+  callerId,
+  newEmailRaw,
+  currentPassword,
+  log,
+}) {
+  const newEmail = String(newEmailRaw || '').trim().toLowerCase();
+  if (
+    !newEmail ||
+    newEmail.length > 320 ||
+    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newEmail)
+  ) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'Bitte gib eine gültige E-Mail-Adresse ein.',
+    };
+  }
+
+  const authUser = await usersApi.get({ userId: callerId });
+  const currentEmail = String(authUser.email || '').trim().toLowerCase();
+  if (newEmail === currentEmail) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'Die neue E-Mail-Adresse entspricht bereits deiner aktuellen Adresse.',
+    };
+  }
+
+  const hasPassword = Boolean(
+    authUser.passwordUpdate && String(authUser.passwordUpdate).trim() !== ''
+  );
+  if (hasPassword) {
+    if (!currentPassword || String(currentPassword).length === 0) {
+      return {
+        ok: false,
+        status: 400,
+        error: 'Bitte gib dein aktuelles Passwort zur Bestätigung ein.',
+      };
+    }
+    const pwValid = await verifyUserPasswordServerSide({
+      endpoint,
+      projectId,
+      usersApi,
+      userId: callerId,
+      email: authUser.email,
+      password: String(currentPassword),
+    });
+    if (!pwValid) {
+      return {
+        ok: false,
+        status: 401,
+        error: 'Das aktuelle Passwort ist nicht korrekt.',
+      };
+    }
+  }
+
+  // Prüfen, ob die gewünschte E-Mail bereits von einem anderen Konto belegt ist
+  const existingUsers = await usersApi.list({
+    queries: [Query.equal('email', newEmail), Query.limit(1)],
+  });
+  const collision = (existingUsers.users || []).find((u) => u.$id !== callerId);
+  if (collision) {
+    return {
+      ok: false,
+      status: 409,
+      error: 'Diese E-Mail-Adresse wird bereits von einem anderen Konto verwendet.',
+    };
+  }
+
+  // Cooldown (60 s) prüfen & alte offene Challenges für diesen User aufräumen
+  const existingChallenges = await listAllRows(
+    tablesDB,
+    CORE_DB,
+    EMAIL_CHALLENGES_TABLE,
+    [Query.equal('user_id', callerId)]
+  );
+  const nowMs = Date.now();
+  for (const ch of existingChallenges) {
+    const createdMs = Date.parse(ch.created_at || ch.$createdAt || '');
+    if (
+      Number.isFinite(createdMs) &&
+      nowMs - createdMs < EMAIL_CHANGE_COOLDOWN_MS
+    ) {
+      const waitSec = Math.max(
+        1,
+        Math.ceil((EMAIL_CHANGE_COOLDOWN_MS - (nowMs - createdMs)) / 1000)
+      );
+      return {
+        ok: false,
+        status: 429,
+        error: `Bitte warte noch ${waitSec} Sekunden, bevor du einen neuen Code anforderst.`,
+      };
+    }
+  }
+  for (const ch of existingChallenges) {
+    try {
+      await tablesDB.deleteRow({
+        databaseId: CORE_DB,
+        tableId: EMAIL_CHALLENGES_TABLE,
+        rowId: ch.$id,
+      });
+    } catch (_) {}
+  }
+
+  const code = String(crypto.randomInt(100000, 1000000));
+  const salt = crypto.randomBytes(16).toString('hex');
+  const codeHash = hashEmailOtp(salt, code);
+  const nowIso = new Date(nowMs).toISOString();
+  const expiresIso = new Date(nowMs + EMAIL_CHANGE_TTL_MS).toISOString();
+
+  await tablesDB.createRow({
+    databaseId: CORE_DB,
+    tableId: EMAIL_CHALLENGES_TABLE,
+    rowId: ID.unique(),
+    data: {
+      user_id: callerId,
+      new_email: newEmail,
+      code_hash: codeHash,
+      salt,
+      expires_at: expiresIso,
+      attempts: 0,
+      created_at: nowIso,
+    },
+    permissions: [], // Ausschließlich serverseitig les-/schreibbar
+  });
+
+  const safeName = escapeHtml(authUser.name || 'Hallo');
+  const htmlContent = `
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 520px; margin: 0 auto; padding: 24px; color: #1f2937;">
+      <h2 style="margin: 0 0 12px; color: #4f46e5;">E-Mail-Adresse bestätigen</h2>
+      <p style="margin: 0 0 16px; line-height: 1.5;">Hallo ${safeName},</p>
+      <p style="margin: 0 0 16px; line-height: 1.5;">
+        du möchtest deine E-Mail-Adresse im <strong>Tragegurt Season Planner</strong> auf
+        <strong>${escapeHtml(newEmail)}</strong> ändern. Gib dazu folgenden Bestätigungscode in der App ein:
+      </p>
+      <div style="background: #f3f4f6; border-radius: 12px; padding: 18px; text-align: center; margin: 20px 0;">
+        <span style="font-size: 32px; font-weight: 800; letter-spacing: 6px; color: #111827;">${code}</span>
+      </div>
+      <p style="margin: 0 0 8px; font-size: 13px; color: #6b7280;">
+        Der Code ist <strong>15 Minuten</strong> gültig. Deine bisherige Login-Adresse bleibt unverändert, bis du diesen Code eingibst.
+      </p>
+      <p style="margin: 16px 0 0; font-size: 12px; color: #9ca3af;">
+        Falls du diese Änderung nicht angefordert hast, kannst du diese E-Mail einfach ignorieren.
+      </p>
+    </div>
+  `;
+
+  await sendEmailToArbitraryAddress({
+    usersApi,
+    messaging,
+    userId: callerId,
+    recipientEmail: newEmail,
+    subject: 'Dein Bestätigungscode für die neue E-Mail-Adresse – Tragegurt',
+    htmlContent,
+    tag: 'otp',
+  });
+
+  log(`Email change OTP sent for user ${callerId} -> ${newEmail}`);
+  return { ok: true, newEmail, expiresInMinutes: 15 };
+}
+
+async function handleConfirmEmailChange({
+  tablesDB,
+  usersApi,
+  messaging,
+  callerId,
+  codeRaw,
+  log,
+}) {
+  const code = String(codeRaw || '').replace(/\s+/g, '');
+  if (!/^\d{6}$/.test(code)) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'Bitte gib den 6-stelligen Bestätigungscode ein.',
+    };
+  }
+
+  const challenges = await listAllRows(
+    tablesDB,
+    CORE_DB,
+    EMAIL_CHALLENGES_TABLE,
+    [Query.equal('user_id', callerId)]
+  );
+  if (challenges.length === 0) {
+    return {
+      ok: false,
+      status: 400,
+      error:
+        'Es liegt keine offene E-Mail-Änderung vor. Bitte fordere zuerst einen neuen Code an.',
+    };
+  }
+
+  challenges.sort(
+    (a, b) =>
+      Date.parse(b.created_at || b.$createdAt || '') -
+      Date.parse(a.created_at || a.$createdAt || '')
+  );
+  const challenge = challenges[0];
+  const nowMs = Date.now();
+  const expiresMs = Date.parse(challenge.expires_at || '');
+  if (!Number.isFinite(expiresMs) || nowMs > expiresMs) {
+    try {
+      await tablesDB.deleteRow({
+        databaseId: CORE_DB,
+        tableId: EMAIL_CHALLENGES_TABLE,
+        rowId: challenge.$id,
+      });
+    } catch (_) {}
+    return {
+      ok: false,
+      status: 400,
+      error:
+        'Der Bestätigungscode ist abgelaufen. Bitte fordere einen neuen Code an.',
+    };
+  }
+
+  const prevAttempts = Number(challenge.attempts || 0);
+  if (prevAttempts >= EMAIL_CHANGE_MAX_ATTEMPTS) {
+    try {
+      await tablesDB.deleteRow({
+        databaseId: CORE_DB,
+        tableId: EMAIL_CHALLENGES_TABLE,
+        rowId: challenge.$id,
+      });
+    } catch (_) {}
+    return {
+      ok: false,
+      status: 429,
+      error: 'Zu viele Fehlversuche. Bitte fordere einen neuen Code an.',
+    };
+  }
+
+  const expectedHash = hashEmailOtp(challenge.salt, code);
+  if (!safeEqualHex(expectedHash, challenge.code_hash)) {
+    const nextAttempts = prevAttempts + 1;
+    if (nextAttempts >= EMAIL_CHANGE_MAX_ATTEMPTS) {
+      try {
+        await tablesDB.deleteRow({
+          databaseId: CORE_DB,
+          tableId: EMAIL_CHALLENGES_TABLE,
+          rowId: challenge.$id,
+        });
+      } catch (_) {}
+      return {
+        ok: false,
+        status: 429,
+        error:
+          'Der Code wurde zu oft falsch eingegeben. Bitte fordere einen neuen Code an.',
+      };
+    }
+    try {
+      await tablesDB.updateRow({
+        databaseId: CORE_DB,
+        tableId: EMAIL_CHALLENGES_TABLE,
+        rowId: challenge.$id,
+        data: { attempts: nextAttempts },
+      });
+    } catch (_) {}
+    const remaining = EMAIL_CHANGE_MAX_ATTEMPTS - nextAttempts;
+    return {
+      ok: false,
+      status: 400,
+      error: `Der eingegebene Code ist ungültig (noch ${remaining} ${
+        remaining === 1 ? 'Versuch' : 'Versuche'
+      }).`,
+    };
+  }
+
+  const newEmail = String(challenge.new_email || '').trim().toLowerCase();
+  const existingUsers = await usersApi.list({
+    queries: [Query.equal('email', newEmail), Query.limit(1)],
+  });
+  const collision = (existingUsers.users || []).find((u) => u.$id !== callerId);
+  if (collision) {
+    return {
+      ok: false,
+      status: 409,
+      error: 'Diese E-Mail-Adresse wird inzwischen von einem anderen Konto verwendet.',
+    };
+  }
+
+  const authUser = await usersApi.get({ userId: callerId });
+  const oldEmail = String(authUser.email || '').trim();
+
+  // 1) Auth-E-Mail umstellen & direkt als verifiziert markieren
+  await usersApi.updateEmail({ userId: callerId, email: newEmail });
+  await usersApi.updateEmailVerification({
+    userId: callerId,
+    emailVerification: true,
+  });
+
+  // 2) core_db.users Profilzeile synchronisieren
+  try {
+    const userRow = await getUserRowByAuthId(tablesDB, callerId);
+    if (userRow) {
+      await tablesDB.updateRow({
+        databaseId: CORE_DB,
+        tableId: 'users',
+        rowId: userRow.$id,
+        data: { email: newEmail },
+      });
+    }
+  } catch (e) {
+    log(`Warning syncing core_db.users.email for ${callerId}: ${e}`);
+  }
+
+  // 3) Alle offenen Challenges dieses Nutzers entfernen
+  for (const ch of challenges) {
+    try {
+      await tablesDB.deleteRow({
+        databaseId: CORE_DB,
+        tableId: EMAIL_CHALLENGES_TABLE,
+        rowId: ch.$id,
+      });
+    } catch (_) {}
+  }
+
+  // 4) Sicherheits-Hinweis an die bisherige E-Mail-Adresse (Best-Effort)
+  if (oldEmail && oldEmail.toLowerCase() !== newEmail) {
+    try {
+      const safeName = escapeHtml(authUser.name || 'Hallo');
+      const noticeHtml = `
+        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 520px; margin: 0 auto; padding: 24px; color: #1f2937;">
+          <h2 style="margin: 0 0 12px; color: #111827;">E-Mail-Adresse geändert</h2>
+          <p style="margin: 0 0 14px; line-height: 1.5;">Hallo ${safeName},</p>
+          <p style="margin: 0 0 14px; line-height: 1.5;">
+            die E-Mail-Adresse deines <strong>Tragegurt</strong>-Kontos wurde soeben von
+            <strong>${escapeHtml(oldEmail)}</strong> auf <strong>${escapeHtml(newEmail)}</strong> geändert.
+          </p>
+          <p style="margin: 0; font-size: 13px; color: #6b7280; line-height: 1.5;">
+            Falls du diese Änderung nicht selbst vorgenommen hast, wende dich bitte umgehend an deine Flugschule bzw. den Tragegurt-Support.
+          </p>
+        </div>
+      `;
+      await sendEmailToArbitraryAddress({
+        usersApi,
+        messaging,
+        userId: callerId,
+        recipientEmail: oldEmail,
+        subject: 'Sicherheitshinweis: Deine Tragegurt E-Mail-Adresse wurde geändert',
+        htmlContent: noticeHtml,
+        tag: 'old',
+      });
+    } catch (e) {
+      log(`Security notice to old email failed (non-fatal): ${e}`);
+    }
+  }
+
+  log(`Email changed & verified for user ${callerId}: ${oldEmail} -> ${newEmail}`);
+  return { ok: true, email: newEmail };
 }
 
 export default async ({ req, res, log, error }) => {
   try {
     const apiKey =
       req.headers?.['x-appwrite-key'] || process.env.APPWRITE_API_KEY || '';
+    const endpoint =
+      process.env.APPWRITE_FUNCTION_API_ENDPOINT ||
+      'https://appwrite.tragegurt.com/v1';
+    const projectId = process.env.APPWRITE_FUNCTION_PROJECT_ID || 'tragegurt';
     const client = new Client()
-      .setEndpoint(
-        process.env.APPWRITE_FUNCTION_API_ENDPOINT ||
-          'https://appwrite.tragegurt.com/v1'
-      )
-      .setProject(process.env.APPWRITE_FUNCTION_PROJECT_ID || 'tragegurt')
+      .setEndpoint(endpoint)
+      .setProject(projectId)
       .setKey(apiKey);
 
     const tablesDB = new TablesDB(client);
     const storage = new Storage(client);
     const teams = new Teams(client);
     const usersApi = new Users(client);
+    const messaging = new Messaging(client);
 
     // Geplanter Cron-Trigger (Retention Cleanup)
     const trigger = (req.headers?.['x-appwrite-trigger'] || '').toLowerCase();
@@ -1741,6 +2229,33 @@ export default async ({ req, res, log, error }) => {
         }
 
         return res.json({ ok: true, createdCount }, 200);
+      }
+
+      case 'requestEmailChange': {
+        const result = await handleRequestEmailChange({
+          endpoint,
+          projectId,
+          tablesDB,
+          usersApi,
+          messaging,
+          callerId,
+          newEmailRaw: payload.newEmail,
+          currentPassword: payload.currentPassword,
+          log,
+        });
+        return res.json(result, result.status || (result.ok ? 200 : 400));
+      }
+
+      case 'confirmEmailChange': {
+        const result = await handleConfirmEmailChange({
+          tablesDB,
+          usersApi,
+          messaging,
+          callerId,
+          codeRaw: payload.code,
+          log,
+        });
+        return res.json(result, result.status || (result.ok ? 200 : 400));
       }
 
       case 'exportMyData': {

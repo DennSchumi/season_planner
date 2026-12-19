@@ -254,6 +254,38 @@ class SecurityPrivacyService {
     return int.tryParse(count?.toString() ?? '') ?? 0;
   }
 
+  /// Sendet einen 6-stelligen Bestätigungscode an [newEmail] (serverseitig via
+  /// `tragegurt_security`). Bei Konten mit gesetztem Passwort wird [currentPassword]
+  /// vorab serverseitig geprüft; die bestehende Login-Mail bleibt bis zur Bestätigung aktiv.
+  Future<({String newEmail, int expiresInMinutes})> requestEmailChange({
+    required String newEmail,
+    String? currentPassword,
+  }) async {
+    final res = await _call({
+      'action': 'requestEmailChange',
+      'newEmail': newEmail.trim().toLowerCase(),
+      if (currentPassword != null && currentPassword.isNotEmpty)
+        'currentPassword': currentPassword,
+    });
+    return (
+      newEmail: (res['newEmail'] ?? newEmail.trim().toLowerCase()).toString(),
+      expiresInMinutes: (res['expiresInMinutes'] is int)
+          ? res['expiresInMinutes'] as int
+          : int.tryParse('${res['expiresInMinutes']}') ?? 15,
+    );
+  }
+
+  /// Bestätigt die E-Mail-Änderung mit dem 6-stelligen Einmal-Code, aktualisiert
+  /// Auth-E-Mail + `emailVerification=true` + `core_db.users` und sendet einen
+  /// Sicherheitshinweis an die bisherige Adresse.
+  Future<String> confirmEmailChange({required String code}) async {
+    final res = await _call({
+      'action': 'confirmEmailChange',
+      'code': code.replaceAll(RegExp(r'\s+'), ''),
+    });
+    return (res['email'] ?? '').toString().trim();
+  }
+
   /// Art. 15 & Art. 20 DSGVO: Lädt alle eigenen personenbezogenen Daten als JSON.
   Future<Map<String, dynamic>> exportMyData() async {
     final res = await _call({'action': 'exportMyData'});

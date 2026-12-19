@@ -385,9 +385,8 @@ class DatabaseService {
   Future<bool> updateAccount({
     required String firstName,
     required String lastName,
-    required String email,
+    String? email,
     String phone = "",
-    String? password,
     String? emergencyContactName,
     String? emergencyContactRelation,
     String? emergencyContactPhone,
@@ -406,17 +405,9 @@ class DatabaseService {
       }
 
       final current = await account.get();
-      final currentEmail = current.email;
-
-      if (email.trim().isNotEmpty && email.trim() != currentEmail) {
-        if (password == null || password.isEmpty) {
-          throw Exception("Für eine E-Mail-Änderung wird dein Passwort benötigt.");
-        }
-        await account.updateEmail(
-          email: email.trim(),
-          password: password,
-        );
-      }
+      // E-Mail wird ausschließlich über den verifizierten 2-Schritt-Dialog
+      // (`SecurityPrivacyService.requestEmailChange` / `confirmEmailChange`) geändert.
+      final effectiveEmail = current.email;
 
       final trimmedPhone = phone.trim();
       final prefs = Map<String, dynamic>.from(current.prefs.data);
@@ -455,7 +446,7 @@ class DatabaseService {
             rowId: userRow.$id,
             data: {
               'name': fullName,
-              'email': email.trim(),
+              'email': effectiveEmail,
               'phone': trimmedPhone,
               if (emergencyContactName != null)
                 'emergency_contact_name': emergencyContactName.trim(),

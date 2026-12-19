@@ -20,19 +20,77 @@ class HomeView extends StatefulWidget {
   final bool isLoading;
   final bool hasConnection;
   final DateTime? lastUpdated;
+  final int resetToTopSignal;
 
   const HomeView({
     super.key,
     required this.isLoading,
     required this.hasConnection,
     required this.lastUpdated,
+    this.resetToTopSignal = 0,
   });
 
   @override
   State<HomeView> createState() => _HomeViewState();
 }
 
-class _HomeViewState extends State<HomeView> {
+class _HomeViewState extends State<HomeView>
+    with SingleTickerProviderStateMixin {
+  late final TabController _tabController;
+  final ScrollController _myEventsScrollController = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    _tabController = TabController(length: 2, vsync: this);
+    _tabController.addListener(_onTabChanged);
+  }
+
+  void _onTabChanged() {
+    if (_tabController.index == 1) {
+      UserBadgeStateService().markStartOpportunitiesSeen();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant HomeView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.resetToTopSignal != oldWidget.resetToTopSignal) {
+      _resetToMyEventsTop();
+    }
+  }
+
+  void _resetToMyEventsTop() {
+    if (_tabController.index != 0) {
+      _tabController.animateTo(0);
+    }
+    _scrollMyEventsToTop();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _scrollMyEventsToTop();
+    });
+  }
+
+  void _scrollMyEventsToTop() {
+    if (!_myEventsScrollController.hasClients) return;
+    for (final position in _myEventsScrollController.positions) {
+      if (position.pixels > 0) {
+        position.animateTo(
+          0,
+          duration: const Duration(milliseconds: 280),
+          curve: Curves.easeOutCubic,
+        );
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _tabController.removeListener(_onTabChanged);
+    _tabController.dispose();
+    _myEventsScrollController.dispose();
+    super.dispose();
+  }
+
   String _eventKey(Event e) =>
       (e.eventDocId != null && e.eventDocId!.isNotEmpty) ? e.eventDocId! : e.id;
 
@@ -340,147 +398,84 @@ class _HomeViewState extends State<HomeView> {
               ),
             ),
           Expanded(
-            child: DefaultTabController(
-              length: 2,
-              child: Builder(
-                builder: (tabCtx) {
-                  final tabCtrl = DefaultTabController.of(tabCtx);
-                  return _TabSeenObserver(
-                    controller: tabCtrl,
-                    onOpportunitiesViewed: () {
-                      UserBadgeStateService().markStartOpportunitiesSeen();
-                    },
-                    child: Column(
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
-                          child: Container(
-                            padding: const EdgeInsets.all(4),
-                            decoration: BoxDecoration(
-                              color: isDark
-                                  ? AppTheme.darkCard
-                                  : (context.isDesktop
-                                        ? AppTheme.desktopSurfaceSubtle
-                                        : const Color(0xFFE2E2DE)),
-                              border: !isDark && context.isDesktop
-                                  ? Border.all(color: AppTheme.desktopBorder)
-                                  : null,
-                              borderRadius: BorderRadius.circular(14),
-                            ),
-                            child: TabBar(
-                              isScrollable: false,
-                              dividerColor: Colors.transparent,
-                              splashBorderRadius: BorderRadius.circular(11),
-                              indicatorSize: TabBarIndicatorSize.tab,
-                              indicator: BoxDecoration(
-                                color: cs.surface,
-                                borderRadius: BorderRadius.circular(11),
-                                boxShadow: isDark
-                                    ? null
-                                    : const [
-                                        BoxShadow(
-                                          color: Color(0x12101828),
-                                          blurRadius: 6,
-                                          offset: Offset(0, 2),
-                                        ),
-                                      ],
-                              ),
-                              labelColor: cs.onSurface,
-                              unselectedLabelColor: cs.onSurfaceVariant,
-                              tabs: [
-                                const Tab(height: 38, text: 'Meine Events'),
-                                Tab(
-                                  height: 38,
-                                  child: _RequestsAndOpenTabLabel(
-                                    hasUnansweredRequests:
-                                        hasUnansweredRequests,
-                                    hasOpenOpportunities: hasOpenOpportunities,
-                                  ),
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+                  child: Container(
+                    padding: const EdgeInsets.all(4),
+                    decoration: BoxDecoration(
+                      color: isDark
+                          ? AppTheme.darkCard
+                          : (context.isDesktop
+                                ? AppTheme.desktopSurfaceSubtle
+                                : const Color(0xFFE2E2DE)),
+                      border: !isDark && context.isDesktop
+                          ? Border.all(color: AppTheme.desktopBorder)
+                          : null,
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: TabBar(
+                      controller: _tabController,
+                      isScrollable: false,
+                      dividerColor: Colors.transparent,
+                      splashBorderRadius: BorderRadius.circular(11),
+                      indicatorSize: TabBarIndicatorSize.tab,
+                      indicator: BoxDecoration(
+                        color: cs.surface,
+                        borderRadius: BorderRadius.circular(11),
+                        boxShadow: isDark
+                            ? null
+                            : const [
+                                BoxShadow(
+                                  color: Color(0x12101828),
+                                  blurRadius: 6,
+                                  offset: Offset(0, 2),
                                 ),
                               ],
-                            ),
-                          ),
-                        ),
-                        Expanded(
-                          child: TabBarView(
-                            children: [
-                              YourEventsWidget(
-                                events: [
-                                  ...acceptedEvents,
-                                  ...userChangeRequests,
-                                ],
-                                tandemBundles: confirmedTandemBundles,
-                                onOpenOpportunitiesTap: () {
-                                  tabCtrl.animateTo(1);
-                                  UserBadgeStateService()
-                                      .markStartOpportunitiesSeen();
-                                },
-                              ),
-                              RequestsOpportunitiesWidget(
-                                events: opportunityPool,
-                                tandemRequests: pendingTandemRequests,
-                              ),
-                            ],
+                      ),
+                      labelColor: cs.onSurface,
+                      unselectedLabelColor: cs.onSurfaceVariant,
+                      tabs: [
+                        const Tab(height: 38, text: 'Meine Events'),
+                        Tab(
+                          height: 38,
+                          child: _RequestsAndOpenTabLabel(
+                            hasUnansweredRequests: hasUnansweredRequests,
+                            hasOpenOpportunities: hasOpenOpportunities,
                           ),
                         ),
                       ],
                     ),
-                  );
-                },
-              ),
+                  ),
+                ),
+                Expanded(
+                  child: TabBarView(
+                    controller: _tabController,
+                    children: [
+                      YourEventsWidget(
+                        scrollController: _myEventsScrollController,
+                        events: [...acceptedEvents, ...userChangeRequests],
+                        tandemBundles: confirmedTandemBundles,
+                        onOpenOpportunitiesTap: () {
+                          _tabController.animateTo(1);
+                          UserBadgeStateService().markStartOpportunitiesSeen();
+                        },
+                      ),
+                      RequestsOpportunitiesWidget(
+                        events: opportunityPool,
+                        tandemRequests: pendingTandemRequests,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
           ),
         ],
       ),
     );
   }
-}
-
-class _TabSeenObserver extends StatefulWidget {
-  final TabController controller;
-  final VoidCallback onOpportunitiesViewed;
-  final Widget child;
-
-  const _TabSeenObserver({
-    required this.controller,
-    required this.onOpportunitiesViewed,
-    required this.child,
-  });
-
-  @override
-  State<_TabSeenObserver> createState() => _TabSeenObserverState();
-}
-
-class _TabSeenObserverState extends State<_TabSeenObserver> {
-  @override
-  void initState() {
-    super.initState();
-    widget.controller.addListener(_onChanged);
-  }
-
-  @override
-  void didUpdateWidget(covariant _TabSeenObserver oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.controller != widget.controller) {
-      oldWidget.controller.removeListener(_onChanged);
-      widget.controller.addListener(_onChanged);
-    }
-  }
-
-  void _onChanged() {
-    if (widget.controller.index == 1) {
-      widget.onOpportunitiesViewed();
-    }
-  }
-
-  @override
-  void dispose() {
-    widget.controller.removeListener(_onChanged);
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => widget.child;
 }
 
 /// Interaktives Tab-Label für „Anfragen & Offen“:

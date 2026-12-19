@@ -224,10 +224,22 @@ class _EventPreviewOverlaySheetState extends State<_EventPreviewOverlaySheet> {
 
   Future<void> _openInstructions() async {
     if (_instructions.isEmpty) return;
+    final user = context.read<UserProvider>().user;
+    final ev = user?.events.firstWhere(
+          (e) => e.id == widget.event.id,
+          orElse: () => widget.event,
+        ) ??
+        widget.event;
     if (_instructions.length == 1) {
       await Navigator.of(context).push(
         MaterialPageRoute(
-          builder: (_) => MarkdownDocumentView(document: _instructions.first),
+          builder: (_) => MarkdownDocumentView(
+            document: _instructions.first,
+            event: ev,
+            userId: user?.id,
+            parentAssignmentId: ev.id,
+            parentIsSigned: _completion?.isSigned == true,
+          ),
         ),
       );
       return;
@@ -293,7 +305,13 @@ class _EventPreviewOverlaySheetState extends State<_EventPreviewOverlaySheet> {
     if (selected != null && mounted) {
       await Navigator.of(context).push(
         MaterialPageRoute(
-          builder: (_) => MarkdownDocumentView(document: selected),
+          builder: (_) => MarkdownDocumentView(
+            document: selected,
+            event: ev,
+            userId: user?.id,
+            parentAssignmentId: ev.id,
+            parentIsSigned: _completion?.isSigned == true,
+          ),
         ),
       );
     }

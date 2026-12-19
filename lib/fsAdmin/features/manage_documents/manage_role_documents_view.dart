@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:season_planner/core/data/models/role_document_model.dart';
 import 'package:season_planner/core/services/role_document_service.dart';
+import 'package:season_planner/core/widgets/checklist_runner_view.dart';
 import 'package:season_planner/core/widgets/markdown_document_view.dart';
 import 'package:season_planner/fsAdmin/flight_school_provider.dart';
 
@@ -71,6 +72,199 @@ Kurze Beschreibung der Aufgabe für diese Position.
     return '${d.day.toString().padLeft(2, '0')}.${d.month.toString().padLeft(2, '0')}.${d.year}';
   }
 
+  Future<RoleDocument?> _pickDocumentToReference({
+    required BuildContext dialogContext,
+    String? excludeDocumentId,
+  }) async {
+    final candidates = _docs
+        .where((d) => d.id != excludeDocumentId)
+        .toList();
+
+    if (candidates.isEmpty) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Noch keine weiteren Dokumente in der Bibliothek zum Verlinken vorhanden.',
+          ),
+        ),
+      );
+      return null;
+    }
+
+    String query = '';
+    RoleDocumentType? typeFilter;
+
+    return showDialog<RoleDocument>(
+      context: dialogContext,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setLocal) {
+            final cs = Theme.of(ctx).colorScheme;
+            final q = query.trim().toLowerCase();
+            final filtered = candidates.where((d) {
+              if (typeFilter != null && d.docType != typeFilter) return false;
+              if (q.isEmpty) return true;
+              return d.title.toLowerCase().contains(q);
+            }).toList();
+
+            return AlertDialog(
+              title: const Row(
+                children: [
+                  Icon(Icons.link_rounded, size: 22),
+                  SizedBox(width: 8),
+                  Expanded(child: Text('Dokument referenzieren')),
+                ],
+              ),
+              content: SizedBox(
+                width: 480,
+                height: 420,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    TextField(
+                      autofocus: true,
+                      onChanged: (v) => setLocal(() => query = v),
+                      decoration: const InputDecoration(
+                        prefixIcon: Icon(Icons.search, size: 20),
+                        hintText: 'Nach Titel suchen...',
+                        isDense: true,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        ChoiceChip(
+                          label: Text('Alle (${candidates.length})'),
+                          selected: typeFilter == null,
+                          onSelected: (_) => setLocal(() => typeFilter = null),
+                        ),
+                        ChoiceChip(
+                          label: Text(
+                            'Anweisungen (${candidates.where((d) => d.docType == RoleDocumentType.instruction).length})',
+                          ),
+                          selected: typeFilter == RoleDocumentType.instruction,
+                          onSelected: (_) => setLocal(
+                            () => typeFilter = RoleDocumentType.instruction,
+                          ),
+                        ),
+                        ChoiceChip(
+                          label: Text(
+                            'Checklisten (${candidates.where((d) => d.docType == RoleDocumentType.checklist).length})',
+                          ),
+                          selected: typeFilter == RoleDocumentType.checklist,
+                          onSelected: (_) => setLocal(
+                            () => typeFilter = RoleDocumentType.checklist,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Expanded(
+                      child: filtered.isEmpty
+                          ? Center(
+                              child: Text(
+                                'Keine passenden Dokumente gefunden.',
+                                style: TextStyle(color: cs.onSurfaceVariant),
+                              ),
+                            )
+                          : ListView.separated(
+                              itemCount: filtered.length,
+                              separatorBuilder: (_, __) =>
+                                  const Divider(height: 1),
+                              itemBuilder: (_, i) {
+                                final doc = filtered[i];
+                                final isChecklist =
+                                    doc.docType == RoleDocumentType.checklist;
+                                return ListTile(
+                                  dense: true,
+                                  leading: CircleAvatar(
+                                    radius: 17,
+                                    backgroundColor: isChecklist
+                                        ? Colors.teal.withValues(alpha: 0.14)
+                                        : cs.primaryContainer,
+                                    child: Icon(
+                                      isChecklist
+                                          ? Icons.checklist_rounded
+                                          : Icons.menu_book_outlined,
+                                      size: 18,
+                                      color: isChecklist
+                                          ? Colors.teal.shade700
+                                          : cs.primary,
+                                    ),
+                                  ),
+                                  title: Text(
+                                    doc.title,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w600,
+                                      fontSize: 13.5,
+                                    ),
+                                  ),
+                                  subtitle: Text(
+                                    '${doc.docType.label} · v${doc.version}',
+                                    style: const TextStyle(fontSize: 12),
+                                  ),
+                                  trailing: const Icon(
+                                    Icons.add_link_rounded,
+                                    size: 18,
+                                  ),
+                                  onTap: () => Navigator.pop(ctx, doc),
+                                );
+                              },
+                            ),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Abbrechen'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  void _insertDocLinkAtCursor(TextEditingController ctrl, RoleDocument target) {
+    final safeTitle = target.title
+        .replaceAll('[', '(')
+        .replaceAll(']', ')')
+        .trim();
+    final snippet = '[$safeTitle](doc://${target.id})';
+    final text = ctrl.text;
+    final sel = ctrl.selection;
+
+    if (sel.isValid && sel.start >= 0 && sel.end <= text.length) {
+      final before = text.substring(0, sel.start);
+      final after = text.substring(sel.end);
+      final needLeadingSpace = before.isNotEmpty &&
+          !before.endsWith(' ') &&
+          !before.endsWith('\n') &&
+          !before.endsWith('(');
+      final inserted = '${needLeadingSpace ? ' ' : ''}$snippet';
+      ctrl.value = TextEditingValue(
+        text: '$before$inserted$after',
+        selection: TextSelection.collapsed(
+          offset: before.length + inserted.length,
+        ),
+      );
+    } else {
+      final sep = text.isEmpty || text.endsWith('\n') || text.endsWith(' ')
+          ? ''
+          : ' ';
+      final next = '$text$sep$snippet';
+      ctrl.value = TextEditingValue(
+        text: next,
+        selection: TextSelection.collapsed(offset: next.length),
+      );
+    }
+  }
+
   Future<void> _openEditorDialog({
     required RoleDocumentType docType,
     RoleDocument? existing,
@@ -97,6 +291,8 @@ Kurze Beschreibung der Aufgabe für diese Position.
             final parsedPreviewCount = isChecklist
                 ? parseChecklistMarkdown(contentCtrl.text).length
                 : 0;
+            final linkedDocsCount =
+                extractAllReferencedDocumentIds(contentCtrl.text).length;
 
             return AlertDialog(
               title: Text(
@@ -192,6 +388,7 @@ Kurze Beschreibung der Aufgabe für diese Position.
                                             final imported = await _service
                                                 .importMarkdownBundle(
                                               pickedFiles: files,
+                                              existingSchoolDocs: _docs,
                                             );
                                             setLocal(() {
                                               if (titleCtrl.text
@@ -204,16 +401,35 @@ Kurze Beschreibung der Aufgabe für diese Position.
                                                   imported.processedMd;
                                               importedAssetFileIds =
                                                   imported.assetFileIds;
-                                              importInfo = imported
-                                                          .uploadedImageCount >
-                                                      0
-                                                  ? 'Markdown importiert · ${imported.uploadedImageCount} Bild${imported.uploadedImageCount == 1 ? "" : "er"} automatisch hochgeladen & verknüpft.'
-                                                  : 'Markdown erfolgreich importiert.';
+                                              final infoParts = <String>[
+                                                'Markdown importiert',
+                                                if (imported.uploadedImageCount >
+                                                    0)
+                                                  '${imported.uploadedImageCount} Bild${imported.uploadedImageCount == 1 ? "" : "er"} hochgeladen',
+                                                if (imported
+                                                        .resolvedDocLinkCount >
+                                                    0)
+                                                  '${imported.resolvedDocLinkCount} Dokumentverweis${imported.resolvedDocLinkCount == 1 ? "" : "e"} verknüpft',
+                                              ];
+                                              importInfo =
+                                                  '${infoParts.join(' · ')}.';
+
+                                              final warnings = <String>[];
                                               if (imported
                                                   .missingImageRefs.isNotEmpty) {
-                                                importWarning =
-                                                    'Folgende lokale Bildpfade waren nicht im Upload enthalten und konnten nicht verknüpft werden: ${imported.missingImageRefs.join(', ')}.\nTipp: Lade die .md zusammen mit den Bildern (oder als .zip) hoch.';
+                                                warnings.add(
+                                                  'Folgende lokale Bildpfade waren nicht im Upload enthalten: ${imported.missingImageRefs.join(', ')}.',
+                                                );
                                               }
+                                              if (imported.unresolvedDocRefs
+                                                  .isNotEmpty) {
+                                                warnings.add(
+                                                  'Folgende Dokumentverweise ([[…]] / .md) wurden in der Bibliothek noch nicht gefunden: ${imported.unresolvedDocRefs.join(', ')}.',
+                                                );
+                                              }
+                                              importWarning = warnings.isEmpty
+                                                  ? null
+                                                  : warnings.join('\n');
                                             });
                                           } catch (e) {
                                             setLocal(() {
@@ -253,6 +469,29 @@ Kurze Beschreibung der Aufgabe für diese Position.
                                   icon: const Icon(Icons.description_outlined,
                                       size: 18),
                                   label: const Text('Beispiel einfügen'),
+                                ),
+                                OutlinedButton.icon(
+                                  onPressed: importing
+                                      ? null
+                                      : () async {
+                                          final picked =
+                                              await _pickDocumentToReference(
+                                            dialogContext: ctx,
+                                            excludeDocumentId: existing?.id,
+                                          );
+                                          if (picked != null) {
+                                            setLocal(() {
+                                              _insertDocLinkAtCursor(
+                                                contentCtrl,
+                                                picked,
+                                              );
+                                              validationError = null;
+                                            });
+                                          }
+                                        },
+                                  icon: const Icon(Icons.add_link_rounded,
+                                      size: 18),
+                                  label: const Text('Dokument referenzieren'),
                                 ),
                               ],
                             ),
@@ -325,7 +564,9 @@ Kurze Beschreibung der Aufgabe für diese Position.
                           alignLabelWithHint: true,
                           helperText: isChecklist
                               ? 'Erkannte Checklisten-Punkte: $parsedPreviewCount'
-                              : 'Standard-Markdown (# Überschrift, Listen, Tabellen, Bilder)',
+                                  '${linkedDocsCount > 0 ? ' · Verlinkte Dokumente: $linkedDocsCount' : ''}'
+                              : 'Standard-Markdown (# Überschrift, Listen, Tabellen, Bilder)'
+                                  '${linkedDocsCount > 0 ? ' · Verlinkte Dokumente: $linkedDocsCount' : ''}',
                         ),
                       ),
                       if (validationError != null) ...[
@@ -432,12 +673,67 @@ Kurze Beschreibung der Aufgabe für diese Position.
   }
 
   Future<void> _deleteDoc(RoleDocument doc) async {
+    final referencing = RoleDocumentService.findReferencingDocuments(doc, _docs);
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('${doc.docType.label} löschen?'),
-        content: Text(
-          'Möchtest du „${doc.title}“ wirklich dauerhaft aus der Bibliothek löschen?',
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Möchtest du „${doc.title}“ wirklich dauerhaft aus der Bibliothek löschen?',
+            ),
+            if (referencing.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: Colors.orange.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: Colors.orange.withValues(alpha: 0.5),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.warning_amber_rounded,
+                          size: 18,
+                          color: Colors.orange.shade800,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            'Noch verlinkt in ${referencing.length} ${referencing.length == 1 ? 'Dokument' : 'Dokumenten'}:',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 12.5,
+                              color: Colors.orange.shade900,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    ...referencing.map(
+                      (r) => Text(
+                        '• ${r.title} (${r.docType.label})',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: Colors.orange.shade900,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ],
         ),
         actions: [
           TextButton(
@@ -465,70 +761,28 @@ Kurze Beschreibung der Aufgabe für diese Position.
   }
 
   void _openPreview(RoleDocument doc) {
+    final cache = <String, RoleDocument>{for (final d in _docs) d.id: d};
     if (doc.docType == RoleDocumentType.instruction) {
       Navigator.push(
         context,
-        MaterialPageRoute(builder: (_) => MarkdownDocumentView(document: doc)),
+        MaterialPageRoute(
+          builder: (_) => MarkdownDocumentView(
+            document: doc,
+            preloadedDocs: cache,
+          ),
+        ),
       );
       return;
     }
 
-    // Checklisten-Vorschau mit geparsten Abschnitten & Checkboxen
-    final items = doc.parseChecklistItems();
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('${doc.title} (Vorschau v${doc.version})'),
-        content: SizedBox(
-          width: 480,
-          child: SingleChildScrollView(
-            child: items.isEmpty
-                ? const Text('Keine Aufgabenpunkte erkannt.')
-                : Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '${items.length} Aufgabenpunkte erkannt:',
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w700,
-                          fontSize: 13,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      ...items.map((it) {
-                        return Padding(
-                          padding: const EdgeInsets.only(bottom: 6),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Icon(
-                                Icons.check_box_outline_blank,
-                                size: 18,
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  it.section.isNotEmpty
-                                      ? '${it.section}: ${it.text}'
-                                      : it.text,
-                                  style: const TextStyle(fontSize: 13),
-                                ),
-                              ),
-                            ],
-                          ),
-                        );
-                      }),
-                    ],
-                  ),
-          ),
+    // Interaktive Vorschau inkl. anklickbarer Dokumentverweise
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ChecklistRunnerView.preview(
+          checklist: doc,
+          preloadedDocs: cache,
         ),
-        actions: [
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Schließen'),
-          ),
-        ],
       ),
     );
   }
@@ -641,9 +895,12 @@ Kurze Beschreibung der Aufgabe für diese Position.
         itemBuilder: (context, index) {
           final doc = items[index];
           final isChecklist = doc.docType == RoleDocumentType.checklist;
+          final refCount = doc.referencedDocumentIds.length;
           final subtitleParts = <String>[
             'v${doc.version}',
             if (isChecklist) '${doc.parseChecklistItems().length} Punkte',
+            if (refCount > 0)
+              '$refCount ${refCount == 1 ? 'Verweis' : 'Verweise'}',
             if (doc.assetFileIds.isNotEmpty)
               '${doc.assetFileIds.length} Bild${doc.assetFileIds.length == 1 ? "" : "er"}',
             'Stand: ${_fmtDate(doc.updatedAt)}',

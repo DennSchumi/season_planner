@@ -28,6 +28,7 @@ class MainUserScaffoldView extends StatefulWidget {
 
 class _MainUserScaffoldState extends State<MainUserScaffoldView> {
   int _selectedIndex = 0;
+  int _homeResetSignal = 0;
   bool _isNavCompact = false;
   Timer? _refreshTimer;
   RealtimeSubscription? _realtimeSub;
@@ -41,6 +42,7 @@ class _MainUserScaffoldState extends State<MainUserScaffoldView> {
       isLoading: _isLoading,
       hasConnection: _hasConnection,
       lastUpdated: _lastUpdated,
+      resetToTopSignal: _homeResetSignal,
     ),
     CalenderView(
       isLoading: _isLoading,
@@ -275,6 +277,9 @@ class _MainUserScaffoldState extends State<MainUserScaffoldView> {
     void selectTab(int index) {
       context.read<UserProvider>().setSelectedTabIndex(index);
       setState(() {
+        if (index == 0) {
+          _homeResetSignal++;
+        }
         _selectedIndex = index;
         _isNavCompact = false;
       });

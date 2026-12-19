@@ -17,6 +17,8 @@ class MarkdownImportResult {
   final List<String> assetFileIds;
   final int uploadedImageCount;
   final List<String> missingImageRefs;
+  final int resolvedDocLinkCount;
+  final List<String> unresolvedDocRefs;
 
   const MarkdownImportResult({
     required this.suggestedTitle,
@@ -24,6 +26,8 @@ class MarkdownImportResult {
     required this.assetFileIds,
     required this.uploadedImageCount,
     required this.missingImageRefs,
+    this.resolvedDocLinkCount = 0,
+    this.unresolvedDocRefs = const [],
   });
 }
 
@@ -115,8 +119,11 @@ class RoleDocumentService {
   /// Importiert eine `.md`-Datei (einzeln, zusammen mit Bilddateien oder als `.zip`-Paket).
   /// Alle lokalen Bilder werden automatisch nach `instruction_assets` hochgeladen und
   /// die Bildpfade im Markdown direkt durch Appwrite-URLs ersetzt.
+  /// Optionale interne Wiki-Links (`[[Titel]]`) oder relative `.md`-Links werden automatisch
+  /// gegen [existingSchoolDocs] auf `[Titel](doc://<id>)` aufgelöst.
   Future<MarkdownImportResult> importMarkdownBundle({
     required List<({String name, Uint8List bytes})> pickedFiles,
+    List<RoleDocument> existingSchoolDocs = const [],
   }) async {
     if (pickedFiles.isEmpty) {
       throw Exception('Keine Dateien ausgewählt.');
@@ -294,6 +301,14 @@ class RoleDocumentService {
       }
     }
 
+    // 4) Interne Dokumentverweise (Obsidian `[[Titel]]` & relative `[Text](datei.md)`)
+    //    automatisch gegen bestehende Dokumente der Flugschule auflösen.
+    final linkResult = resolveMarkdownDocumentLinks(
+      content: content,
+      schoolDocs: existingSchoolDocs,
+    );
+    content = linkResult.processedMd;
+
     // Potenziell unsichere HTML-Tags (<script>, <iframe>, <object>, <embed>) entfernen
     content = content.replaceAll(
       RegExp(
@@ -321,7 +336,133 @@ class RoleDocumentService {
       assetFileIds: assetFileIds,
       uploadedImageCount: assetFileIds.length,
       missingImageRefs: missingImageRefs,
+      resolvedDocLinkCount: linkResult.resolvedCount,
+      unresolvedDocRefs: linkResult.unresolvedRefs,
     );
+  }
+
+  /// Löst Obsidian-Wiki-Links (`[[Titel]]` / `[[Titel|Alias]]`) sowie relative
+  /// Markdown-Links (`[Text](pfad/Datei.md)`) gegen [schoolDocs] auf `[Label](doc://<id>)` auf.
+  static ({
+    String processedMd,
+    int resolvedCount,
+    List<String> unresolvedRefs,
+  }) resolveMarkdownDocumentLinks({
+    required String content,
+    required List<RoleDocument> schoolDocs,
+  }) {
+    final docByNormalizedTitle = <String, RoleDocument>{};
+    for (final d in schoolDocs) {
+      final key = _normalizeDocLookupKey(d.title);
+      if (key.isNotEmpty) {
+        docByNormalizedTitle.putIfAbsent(key, () => d);
+      }
+    }
+
+    var processed = content;
+    int resolvedCount = 0;
+    final unresolvedRefs = <String>[];
+
+    RoleDocument? lookupDoc(String rawTarget) {
+      var target = rawTarget.trim();
+      if (target.isEmpty) return null;
+      // Optionales Fragment (#Abschnitt) entfernen
+      target = target.split('#').first.trim();
+      if (target.isEmpty) return null;
+      try {
+        target = Uri.decodeFull(target);
+      } catch (_) {}
+      final base = _stripExtension(_baseName(target));
+      final key = _normalizeDocLookupKey(base);
+      if (key.isEmpty) return null;
+      return docByNormalizedTitle[key];
+    }
+
+    // 4a) Obsidian Wiki-Links: [[Dokumenttitel]] oder [[Dokumenttitel|Anzeigetext]]
+    //     (keine Bild-Embeds `![[...]]` wegen negativem Lookbehind)
+    final wikiLinkRegex = RegExp(r'(?<!\!)\[\[([^\]|]+)(?:\|([^\]]+))?\]\]');
+    final wikiMatches = wikiLinkRegex.allMatches(processed).toList();
+    for (final m in wikiMatches.reversed) {
+      final rawTarget = (m.group(1) ?? '').trim();
+      final alias = (m.group(2) ?? '').trim();
+      if (rawTarget.isEmpty || rawTarget.startsWith('#')) continue;
+      final ext = _extension(rawTarget);
+      if (_imageExtensions.contains(ext)) continue;
+
+      final match = lookupDoc(rawTarget);
+      if (match != null) {
+        final label = alias.isNotEmpty ? alias : match.title;
+        processed = processed.replaceRange(
+          m.start,
+          m.end,
+          '[$label](doc://${match.id})',
+        );
+        resolvedCount++;
+      } else {
+        if (!unresolvedRefs.contains(rawTarget)) {
+          unresolvedRefs.add(rawTarget);
+        }
+      }
+    }
+
+    // 4b) Relative Markdown-Links auf .md/.markdown Dateien: [Text](pfad/Datei.md)
+    final mdFileLinkRegex = RegExp(
+      r'(?<!\!)\[([^\]]+)\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)',
+    );
+    final mdMatches = mdFileLinkRegex.allMatches(processed).toList();
+    for (final m in mdMatches.reversed) {
+      final label = (m.group(1) ?? '').trim();
+      final rawTarget = (m.group(2) ?? '').trim();
+      final lower = rawTarget.toLowerCase();
+      if (rawTarget.isEmpty ||
+          lower.startsWith('http://') ||
+          lower.startsWith('https://') ||
+          lower.startsWith('mailto:') ||
+          lower.startsWith('tel:') ||
+          lower.startsWith('doc://') ||
+          lower.startsWith('data:') ||
+          lower.startsWith('#')) {
+        continue;
+      }
+      final withoutFrag = rawTarget.split('#').first.split('?').first;
+      final ext = _extension(withoutFrag);
+      if (ext != 'md' && ext != 'markdown') continue;
+
+      final match = lookupDoc(withoutFrag);
+      if (match != null) {
+        final finalLabel = label.isNotEmpty ? label : match.title;
+        processed = processed.replaceRange(
+          m.start,
+          m.end,
+          '[$finalLabel](doc://${match.id})',
+        );
+        resolvedCount++;
+      } else {
+        if (!unresolvedRefs.contains(rawTarget)) {
+          unresolvedRefs.add(rawTarget);
+        }
+      }
+    }
+
+    return (
+      processedMd: processed,
+      resolvedCount: resolvedCount,
+      unresolvedRefs: unresolvedRefs,
+    );
+  }
+
+  /// Findet alle anderen Dokumente derselben Flugschule, die [target] per `doc://<id>` referenzieren.
+  static List<RoleDocument> findReferencingDocuments(
+    RoleDocument target,
+    List<RoleDocument> allSchoolDocs,
+  ) {
+    return allSchoolDocs
+        .where(
+          (d) =>
+              d.id != target.id &&
+              d.referencedDocumentIds.contains(target.id),
+        )
+        .toList();
   }
 
   Future<RoleDocument?> createDocument({
@@ -437,6 +578,26 @@ class RoleDocumentService {
 
   // ==================== CHECKLISTEN-DURCHFÜHRUNG & UNTERSCHRIFT ====================
 
+  static const String subChecklistKeySeparator = '__ref__';
+
+  /// Zusammengesetzter Schlüssel für den gespeicherten Zwischenstand einer
+  /// referenzierten Unter-Checkliste (kollisionsfrei zur Haupt-Checkliste der Zuweisung).
+  static String subChecklistAssignmentKey(
+    String parentAssignmentId,
+    String checklistId,
+  ) =>
+      '$parentAssignmentId$subChecklistKeySeparator$checklistId';
+
+  static bool isSubChecklistAssignmentKey(String assignmentId) =>
+      assignmentId.contains(subChecklistKeySeparator);
+
+  static String? extractSubChecklistId(String assignmentId) {
+    final idx = assignmentId.indexOf(subChecklistKeySeparator);
+    if (idx < 0) return null;
+    final subId = assignmentId.substring(idx + subChecklistKeySeparator.length);
+    return subId.isEmpty ? null : subId;
+  }
+
   Future<ChecklistCompletion?> getCompletionForAssignment(
     String assignmentId,
   ) async {
@@ -459,17 +620,79 @@ class RoleDocumentService {
     }
   }
 
+  /// Lädt den gespeicherten Zwischenstand einer referenzierten Unter-Checkliste
+  /// für eine konkrete Event-Zuweisung.
+  Future<ChecklistCompletion?> getSubChecklistCompletion({
+    required String parentAssignmentId,
+    required String checklistId,
+  }) async {
+    if (parentAssignmentId.trim().isEmpty || checklistId.trim().isEmpty) {
+      return null;
+    }
+    return getCompletionForAssignment(
+      subChecklistAssignmentKey(parentAssignmentId, checklistId),
+    );
+  }
+
+  /// Lädt alle gespeicherten Zwischenstände referenzierter Unter-Checklisten
+  /// für eine Event-Zuweisung (Map `checklistId -> ChecklistCompletion`).
+  Future<Map<String, ChecklistCompletion>>
+      listSubChecklistCompletionsForAssignment({
+    required String eventId,
+    required String parentAssignmentId,
+    required String userId,
+  }) async {
+    if (eventId.trim().isEmpty ||
+        parentAssignmentId.trim().isEmpty ||
+        userId.trim().isEmpty) {
+      return const {};
+    }
+    try {
+      final cfg = AppwriteConfig();
+      final rows = await listAllRows(
+        _tablesDB,
+        databaseId: cfg.seasonPlannerDatabaseId,
+        tableId: cfg.checklistCompletionsTableId,
+        queries: [
+          Query.equal('event_id', eventId),
+          Query.equal('user_id', userId),
+        ],
+      );
+      final prefix = '$parentAssignmentId$subChecklistKeySeparator';
+      final result = <String, ChecklistCompletion>{};
+      for (final r in rows) {
+        final comp = ChecklistCompletion.fromMap(r.$id, r.data);
+        if (comp.assignmentId.startsWith(prefix)) {
+          final subId = extractSubChecklistId(comp.assignmentId);
+          if (subId != null) {
+            result[subId] = comp;
+          }
+        }
+      }
+      return result;
+    } catch (e) {
+      debugPrint('listSubChecklistCompletionsForAssignment error: $e');
+      return const {};
+    }
+  }
+
   Future<List<ChecklistCompletion>> listCompletionsForUser(
-    String userId,
-  ) async {
-    return await tryListCompletionsForUser(userId) ?? const [];
+    String userId, {
+    bool includeSubChecklists = false,
+  }) async {
+    return await tryListCompletionsForUser(
+          userId,
+          includeSubChecklists: includeSubChecklists,
+        ) ??
+        const [];
   }
 
   /// Gibt bei einem Netzwerk-/Abfragefehler `null` zurück statt einer leeren Liste,
   /// damit Benachrichtigungs-Checks nicht fälschlich bereits unterschriebene Checklisten anmahnen.
   Future<List<ChecklistCompletion>?> tryListCompletionsForUser(
-    String userId,
-  ) async {
+    String userId, {
+    bool includeSubChecklists = false,
+  }) async {
     if (userId.trim().isEmpty) return const [];
     try {
       final cfg = AppwriteConfig();
@@ -479,8 +702,12 @@ class RoleDocumentService {
         tableId: cfg.checklistCompletionsTableId,
         queries: [Query.equal('user_id', userId)],
       );
-      return rows
+      final all = rows
           .map((r) => ChecklistCompletion.fromMap(r.$id, r.data))
+          .toList();
+      if (includeSubChecklists) return all;
+      return all
+          .where((c) => !isSubChecklistAssignmentKey(c.assignmentId))
           .toList();
     } catch (e) {
       debugPrint('tryListCompletionsForUser error: $e');
@@ -489,8 +716,9 @@ class RoleDocumentService {
   }
 
   Future<List<ChecklistCompletion>> listCompletionsForEvent(
-    String eventId,
-  ) async {
+    String eventId, {
+    bool includeSubChecklists = false,
+  }) async {
     if (eventId.trim().isEmpty) return [];
     try {
       final cfg = AppwriteConfig();
@@ -500,8 +728,12 @@ class RoleDocumentService {
         tableId: cfg.checklistCompletionsTableId,
         queries: [Query.equal('event_id', eventId)],
       );
-      return rows
+      final all = rows
           .map((r) => ChecklistCompletion.fromMap(r.$id, r.data))
+          .toList();
+      if (includeSubChecklists) return all;
+      return all
+          .where((c) => !isSubChecklistAssignmentKey(c.assignmentId))
           .toList();
     } catch (e) {
       debugPrint('listCompletionsForEvent error: $e');
@@ -510,8 +742,9 @@ class RoleDocumentService {
   }
 
   Future<List<ChecklistCompletion>> listCompletionsForSchool(
-    String flightSchoolId,
-  ) async {
+    String flightSchoolId, {
+    bool includeSubChecklists = false,
+  }) async {
     if (flightSchoolId.trim().isEmpty) return [];
     try {
       final cfg = AppwriteConfig();
@@ -521,13 +754,42 @@ class RoleDocumentService {
         tableId: cfg.checklistCompletionsTableId,
         queries: [Query.equal('flight_school_id', flightSchoolId)],
       );
-      return rows
+      final all = rows
           .map((r) => ChecklistCompletion.fromMap(r.$id, r.data))
+          .toList();
+      if (includeSubChecklists) return all;
+      return all
+          .where((c) => !isSubChecklistAssignmentKey(c.assignmentId))
           .toList();
     } catch (e) {
       debugPrint('listCompletionsForSchool error: $e');
       return [];
     }
+  }
+
+  /// Speichert den laufenden Zwischenstand einer referenzierten Unter-Checkliste
+  /// (ohne eigene Unterschrift).
+  Future<ChecklistCompletion> saveSubChecklistProgress({
+    ChecklistCompletion? existing,
+    required String flightSchoolId,
+    required String eventId,
+    required String parentAssignmentId,
+    required String userId,
+    required String roleName,
+    required RoleDocument checklist,
+    required List<ChecklistItem> items,
+  }) {
+    return saveProgress(
+      existing: existing,
+      flightSchoolId: flightSchoolId,
+      eventId: eventId,
+      assignmentId: subChecklistAssignmentKey(parentAssignmentId, checklist.id),
+      userId: userId,
+      roleName: roleName,
+      checklist: checklist,
+      items: items,
+      notes: '',
+    );
   }
 
   /// Speichert den laufenden Zwischenstand der abgehakten Punkte für eine Zuweisung.
@@ -737,5 +999,13 @@ class RoleDocumentService {
   static String _stripExtension(String filename) {
     final idx = filename.lastIndexOf('.');
     return idx > 0 ? filename.substring(0, idx) : filename;
+  }
+
+  static String _normalizeDocLookupKey(String input) {
+    return input
+        .trim()
+        .toLowerCase()
+        .replaceAll(RegExp(r'[_\-]+'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ');
   }
 }

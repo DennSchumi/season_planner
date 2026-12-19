@@ -2,21 +2,26 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
+import 'package:season_planner/core/data/models/event_model.dart';
 import 'package:season_planner/core/data/models/role_document_model.dart';
+import 'package:season_planner/core/widgets/role_document_navigator.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 /// Rendert Markdown-Dokumente nativ im Design der App – inkl. externer URLs,
-/// Appwrite-Storage-Bilder und eingebetteter Base64-Bilder (`data:image/...`).
+/// interner Dokumentverweise (`doc://<id>`), Appwrite-Storage-Bilder und
+/// eingebetteter Base64-Bilder (`data:image/...`).
 class MarkdownDocumentBody extends StatelessWidget {
   final String contentMd;
   final bool scrollable;
   final EdgeInsets padding;
+  final Future<void> Function(String documentId, String label)? onTapDocumentRef;
 
   const MarkdownDocumentBody({
     super.key,
     required this.contentMd,
     this.scrollable = true,
     this.padding = const EdgeInsets.all(16),
+    this.onTapDocumentRef,
   });
 
   Widget _buildImage(BuildContext context, Uri uri, String? alt) {
@@ -166,7 +171,15 @@ class MarkdownDocumentBody extends StatelessWidget {
     final sheet = _styleSheet(context);
     Future<void> handleLink(String text, String? href, String title) async {
       if (href == null || href.trim().isEmpty) return;
-      final uri = Uri.tryParse(href.trim());
+      final trimmed = href.trim();
+      if (trimmed.toLowerCase().startsWith('doc://')) {
+        final docId = trimmed.substring('doc://'.length).trim();
+        if (docId.isNotEmpty && onTapDocumentRef != null) {
+          await onTapDocumentRef!(docId, text.trim());
+        }
+        return;
+      }
+      final uri = Uri.tryParse(trimmed);
       if (uri != null) {
         await launchUrl(uri, mode: LaunchMode.externalApplication);
       }
@@ -197,13 +210,31 @@ class MarkdownDocumentBody extends StatelessWidget {
 }
 
 /// Vollbild-Ansicht einer Arbeitsanweisung im App-Design.
+/// Unterstützt anklickbare interne Verweise (`doc://<id>`) auf weitere
+/// Arbeitsanweisungen und Checklisten (inkl. optionalem Event-Kontext).
 class MarkdownDocumentView extends StatelessWidget {
   final RoleDocument document;
+  final Event? event;
+  final String? userId;
+  final String? parentAssignmentId;
+  final bool parentIsSigned;
+  final Map<String, RoleDocument>? preloadedDocs;
+  final int navigationDepth;
 
-  const MarkdownDocumentView({super.key, required this.document});
+  const MarkdownDocumentView({
+    super.key,
+    required this.document,
+    this.event,
+    this.userId,
+    this.parentAssignmentId,
+    this.parentIsSigned = false,
+    this.preloadedDocs,
+    this.navigationDepth = 0,
+  });
 
   @override
   Widget build(BuildContext context) {
+    final docCache = preloadedDocs ?? <String, RoleDocument>{document.id: document};
     return Scaffold(
       appBar: AppBar(
         title: Text(
@@ -242,6 +273,19 @@ class MarkdownDocumentView extends StatelessWidget {
               contentMd: document.contentMd,
               scrollable: true,
               padding: const EdgeInsets.fromLTRB(18, 16, 18, 32),
+              onTapDocumentRef: (docId, label) async {
+                await RoleDocumentNavigator.openReferencedDocument(
+                  context: context,
+                  documentId: docId,
+                  fallbackTitle: label.isNotEmpty ? label : null,
+                  preloadedDocs: docCache,
+                  event: event,
+                  userId: userId,
+                  parentAssignmentId: parentAssignmentId,
+                  parentIsSigned: parentIsSigned,
+                  navigationDepth: navigationDepth,
+                );
+              },
             ),
           ),
         ),

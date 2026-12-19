@@ -212,7 +212,13 @@ class _EventRoleDocsSectionState extends State<EventRoleDocsSection> {
                       Navigator.push(
                         context,
                         MaterialPageRoute(
-                          builder: (_) => MarkdownDocumentView(document: doc),
+                          builder: (_) => MarkdownDocumentView(
+                            document: doc,
+                            event: widget.event,
+                            userId: widget.userId,
+                            parentAssignmentId: widget.event.id,
+                            parentIsSigned: _completion?.isSigned == true,
+                          ),
                         ),
                       );
                     },

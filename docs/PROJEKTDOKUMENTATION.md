@@ -1,6 +1,6 @@
 # Tragegurt – Season Planner: Projektdokumentation
 
-> **Stand:** 13.12.2026 · **App-Version:** `1.0.7+8` · **Repository:** `https://github.com/DennSchumi/season_planner`  
+> **Stand:** 19.12.2026 · **App-Version:** `1.0.8+9` · **Repository:** `https://github.com/DennSchumi/season_planner`  
 > **Plattformen:** Flutter Web, Android (`com.tragegurt.seasonplanner`), iOS (`com.tragegurt.seasonplanner`)  
 > **Backend:** Self-Hosted Appwrite 2.x (`https://appwrite.tragegurt.com/v1`, Projekt-ID: `tragegurt`)
 
@@ -13,7 +13,7 @@
 3. [Server-, Domain- & Appwrite-Konfiguration](#3-server--domain---appwrite-konfiguration)
 4. [Datenbankstrukturen (Live-Schema)](#4-datenbankstrukturen-live-schema)
    - [4.1 ER-Übersicht](#41-er-übersicht)
-   - [4.2 Datenbank `core_db` (7 Tabellen)](#42-datenbank-core_db-tragegurt-core--7-tabellen)
+   - [4.2 Datenbank `core_db` (8 Tabellen)](#42-datenbank-core_db-tragegurt-core--8-tabellen)
    - [4.3 Datenbank `season_planner_db` (11 Tabellen)](#43-datenbank-season_planner_db-season-planner--11-tabellen)
    - [4.4 Datenbank `inventory_db` (3 Tabellen, geteilt)](#44-datenbank-inventory_db-inventar-manager--3-tabellen-geteilt)
 5. [Storage Buckets & Dateiverwaltung](#5-storage-buckets--dateiverwaltung)
@@ -170,7 +170,7 @@ erDiagram
 
 ---
 
-### 4.2 Datenbank `core_db` (*Tragegurt Core* – 7 Tabellen)
+### 4.2 Datenbank `core_db` (*Tragegurt Core* – 8 Tabellen)
 
 Wird gemeinsam von **Season Planner** und **Inventar-Manager** genutzt.
 
@@ -282,6 +282,19 @@ Wird gemeinsam von **Season Planner** und **Inventar-Manager** genutzt.
 | `comment` | `varchar(500)` | Nein | Kommentar / Ablehnungsgrund |
 
 - **Indizes:** `idx_school_status` (`flight_school_id`, `status`), `idx_user_id` (`user_id`)
+
+#### 8. `email_change_challenges` (Row-Security: `true`, Table-Perms: `[]` – rein serverseitig)
+| Spalte | Typ | Pflicht | Details / Default |
+|---|---|---|---|
+| `user_id` | `varchar(64)` | **Ja** | Anfragender Auth-User (`idx_user_id`) |
+| `new_email` | `varchar(320)` | **Ja** | Ziel-E-Mail-Adresse (noch nicht aktiv) |
+| `code_hash` | `varchar(128)` | **Ja** | Gesalzener SHA-256-Hash des 6-stelligen Einmal-Codes |
+| `salt` | `varchar(64)` | **Ja** | Zufälliger Hex-Salt pro Challenge |
+| `expires_at` | `datetime` | **Ja** | Ablaufzeitpunkt (15 Min. TTL, `idx_expires_at`) |
+| `attempts` | `integer` | Nein | Fehlversuchs-Zähler (Default `0`, max. `5`) |
+| `created_at` | `datetime` | **Ja** | Erstellungszeitpunkt (60s-Cooldown) |
+
+- **Indizes:** `idx_user_id` (`user_id`), `idx_expires_at` (`expires_at`)
 
 ---
 
@@ -470,7 +483,7 @@ Alle 4 Functions liegen versioniert unter `appwrite_functions/`, laufen auf **`n
 
 | Function-ID | Auslösung (`execute` / Trigger) | Timeout | Scopes | Aufgaben |
 |---|---|---|---|---|
-| **`tragegurt_security`** | `users` + Cron `0 4 1 * *` (monatl. 1., 04:00) | 60 s | `users`, `teams`, `databases`, `tables`, `rows`, `files` (read/write) | Zentrale Sicherheits-, Rechte- & DSGVO-Function (Details unten) |
+| **`tragegurt_security`** | `users` + Cron `0 4 1 * *` (monatl. 1., 04:00) | 60 s | `users`, `teams`, `databases`, `tables`, `rows`, `files` (read/write), `messages.write`, `targets` (read/write) | Zentrale Sicherheits-, Rechte-, E-Mail-OTP- & DSGVO-Function (Details unten) |
 | **`push_notifier`** | 7 TablesDB-Event-Trigger (`execute: []`) | 30 s | `users.read`, `databases.read`, `tables.read`, `rows.read`, `messages.write` | Hintergrund-Push-Versand über Appwrite Messaging / FCM bei geschlossener App |
 | **`ics_feed`** | `any` (HTTP GET über `https://ics.tragegurt.com`) | 15 s | `tables.read`, `rows.read` | Token-geschützte iCalendar-Feeds (`timingSafeEqual`) für Nutzer & Flugschulen |
 | **`audit_pdf_merger`** | `users` | 60 s | `files.read` | Zusammenführen von Basis-PDF + Qualifikations-Nachweisen (PDF/PNG/JPG) via `pdf-lib` für ÖAeC-Audit-Mappen |
@@ -484,9 +497,10 @@ Alle 4 Functions liegen versioniert unter `appwrite_functions/`, laufen auf **`n
 6. `checkCrossSchoolConflicts` – Datenschutzkonforme Doppelbuchungsprüfung über alle Flugschulen hinweg (ohne fremde Eventnamen offenzulegen).
 7. `checkEventCompletion` – Automatischer Abschluss vergangener Events (`status: done`).
 8. `requestJoinFlightSchools` – Serverseitige Anlage von Beitrittsanfragen (`status: requested`).
-9. `exportMyData` – DSGVO Art. 15/20 Datenexport aller personenbezogenen Daten als strukturiertes JSON.
-10. `deleteMyAccount` – DSGVO Art. 17 Kontolöschung (löscht Auth-User, Profil, Avatar, Qualifikationsdokumente, Mitgliedschaften, zukünftige Zuweisungen; bewahrt gesetzlich aufbewahrungspflichtige Stundenzettel & unterschriebene Checklisten archiviert auf).
-11. **Cron-Job (`0 4 1 * *`):** Monatliche automatische Bereinigung / Retention-Wartung.
+9. `requestEmailChange` / `confirmEmailChange` – 2-stufige E-Mail-Änderung mit serverseitiger Passwortprüfung (falls Passwort gesetzt), 6-stelligem OTP an die neue Adresse (gesalzener SHA-256-Hash, 15 Min. TTL, max. 5 Versuche, 60s-Cooldown), atomarer Umstellung (`users.updateEmail` + `emailVerification=true` + `core_db.users`) und Sicherheits-Hinweis an die bisherige Adresse.
+10. `exportMyData` – DSGVO Art. 15/20 Datenexport aller personenbezogenen Daten als strukturiertes JSON.
+11. `deleteMyAccount` – DSGVO Art. 17 Kontolöschung (löscht Auth-User, Profil, Avatar, Qualifikationsdokumente, Mitgliedschaften, zukünftige Zuweisungen; bewahrt gesetzlich aufbewahrungspflichtige Stundenzettel & unterschriebene Checklisten archiviert auf).
+12. **Cron-Job (`0 4 1 * *`):** Monatliche automatische Bereinigung / Retention-Wartung (inkl. abgelaufener `email_change_challenges`).
 
 ### Event-Trigger in `push_notifier`
 - `databases.season_planner_db.tables.events.rows.*.update` (Event zugesagt / abgesagt / verschoben; überspringt `draft`)
@@ -603,7 +617,7 @@ season_planner/
 ## 10. Build-, CI/CD- & Release-Prozess
 
 ### 10.1 Versionierung & Git-Workflow
-- **Version:** In `pubspec.yaml` als `MAJOR.MINOR.PATCH+BUILD` (aktuell `1.0.7+8`). Jedes Play-Store-/TestFlight-Upload erfordert einen strikt höheren `+BUILD`-Code.
+- **Version:** In `pubspec.yaml` als `MAJOR.MINOR.PATCH+BUILD` (aktuell `1.0.8+9`). Jedes Play-Store-/TestFlight-Upload erfordert einen strikt höheren `+BUILD`-Code.
 - **Branches:** Entwicklung auf `inventorymanager`; `main` wird per Fast-Forward synchronisiert.
 - **Wichtige lokale Windows/Google-Drive-Regel:** Da das lokale Repository auf `G:\Meine Ablage\...` liegt, niemals `git checkout main` ausführen (Dateisperrkonflikte durch Google Drive). Stattdessen immer ohne Working-Tree-Wechsel synchronisieren:
   ```powershell

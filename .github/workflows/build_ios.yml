@@ -103,6 +103,11 @@ jobs:
           PROFILE_UUID=$(/usr/libexec/PlistBuddy -c "Print :UUID" "$PROFILE_PLIST")
           PROFILE_NAME=$(/usr/libexec/PlistBuddy -c "Print :Name" "$PROFILE_PLIST")
           TEAM_ID=$(/usr/libexec/PlistBuddy -c "Print :TeamIdentifier:0" "$PROFILE_PLIST")
+          APP_IDENTIFIER=$(/usr/libexec/PlistBuddy -c "Print :Entitlements:application-identifier" "$PROFILE_PLIST")
+          PROFILE_BUNDLE_ID="${APP_IDENTIFIER#${TEAM_ID}.}"
+          if [ -z "$PROFILE_BUNDLE_ID" ] || [[ "$PROFILE_BUNDLE_ID" == *"*"* ]]; then
+            PROFILE_BUNDLE_ID="com.tragegurt.seasonplanner"
+          fi
 
           mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
           cp "$PROFILE_PATH" "$HOME/Library/MobileDevice/Provisioning Profiles/${PROFILE_UUID}.mobileprovision"
@@ -110,18 +115,26 @@ jobs:
           echo "team_id=$TEAM_ID" >> "$GITHUB_OUTPUT"
           echo "profile_uuid=$PROFILE_UUID" >> "$GITHUB_OUTPUT"
           echo "profile_name=$PROFILE_NAME" >> "$GITHUB_OUTPUT"
-          echo "Profil installiert: $PROFILE_NAME (UUID=$PROFILE_UUID, Team=$TEAM_ID)"
+          echo "bundle_id=$PROFILE_BUNDLE_ID" >> "$GITHUB_OUTPUT"
+          echo "Profil installiert: $PROFILE_NAME (UUID=$PROFILE_UUID, Team=$TEAM_ID, BundleID=$PROFILE_BUNDLE_ID)"
+
+          if [ -f ios/Runner/GoogleService-Info.plist ]; then
+            FB_BUNDLE_ID=$(/usr/libexec/PlistBuddy -c "Print :BUNDLE_ID" ios/Runner/GoogleService-Info.plist 2>/dev/null || echo "")
+            if [ -n "$FB_BUNDLE_ID" ] && [ "$FB_BUNDLE_ID" != "$PROFILE_BUNDLE_ID" ]; then
+              echo "::warning::GoogleService-Info.plist BUNDLE_ID ($FB_BUNDLE_ID) weicht vom Provisioning Profile ($PROFILE_BUNDLE_ID) ab – bitte in Firebase pruefen!"
+            fi
+          fi
 
           # ExportOptions.plist dynamisch fuer App Store Distribution erzeugen (ohne fuehrende Leerzeichen vor <?xml)
-          python3 - "$RUNNER_TEMP/ExportOptions.plist" "$TEAM_ID" "$PROFILE_NAME" <<'PY'
+          python3 - "$RUNNER_TEMP/ExportOptions.plist" "$TEAM_ID" "$PROFILE_NAME" "$PROFILE_BUNDLE_ID" <<'PY'
           import plistlib, sys
-          out_path, team_id, profile_name = sys.argv[1], sys.argv[2], sys.argv[3]
+          out_path, team_id, profile_name, bundle_id = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
           data = {
               "method": "app-store-connect",
               "signingStyle": "manual",
               "teamID": team_id,
               "provisioningProfiles": {
-                  "com.tragegurt.seasonplanner": profile_name,
+                  bundle_id: profile_name,
               },
               "signingCertificate": "Apple Distribution",
               "stripSwiftSymbols": True,
@@ -136,6 +149,7 @@ jobs:
         env:
           TEAM_ID: ${{ steps.signing.outputs.team_id }}
           PROFILE_NAME: ${{ steps.signing.outputs.profile_name }}
+          BUNDLE_ID: ${{ steps.signing.outputs.bundle_id }}
         run: |
           python3 - <<'PY'
           import os, re
@@ -144,11 +158,15 @@ jobs:
               txt = f.read()
           team_id = os.environ["TEAM_ID"]
           profile_name = os.environ["PROFILE_NAME"]
+          bundle_id = os.environ["BUNDLE_ID"]
           txt = re.sub(r'DEVELOPMENT_TEAM = "[^"]*";', f'DEVELOPMENT_TEAM = {team_id};', txt)
           txt = re.sub(r'"DEVELOPMENT_TEAM\[sdk=iphoneos\*\]" = [^;]+;', f'"DEVELOPMENT_TEAM[sdk=iphoneos*]" = {team_id};', txt)
           txt = re.sub(r'PROVISIONING_PROFILE_SPECIFIER = "[^"]*";', f'PROVISIONING_PROFILE_SPECIFIER = "{profile_name}";', txt)
+          txt = re.sub(r'PRODUCT_BUNDLE_IDENTIFIER = com\.tragegurt\.seasonplanner;', f'PRODUCT_BUNDLE_IDENTIFIER = {bundle_id};', txt)
+          txt = re.sub(r'PRODUCT_BUNDLE_IDENTIFIER = com\.tragegurt\.seasonplanner\.RunnerTests;', f'PRODUCT_BUNDLE_IDENTIFIER = {bundle_id}.RunnerTests;', txt)
           with open(path, "w", encoding="utf-8") as f:
               f.write(txt)
+          print(f"Patched project.pbxproj -> Team={team_id}, Profile={profile_name}, BundleID={bundle_id}")
           PY
 
       - name: Build signed IPA (App Store / TestFlight)

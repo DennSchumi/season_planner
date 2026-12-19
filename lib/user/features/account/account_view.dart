@@ -10,6 +10,7 @@ import 'package:season_planner/core/services/file_download_helper.dart';
 import 'package:season_planner/core/services/notification_service.dart';
 import 'package:season_planner/core/services/security_privacy_service.dart';
 import 'package:season_planner/core/theme.dart';
+import 'package:season_planner/core/widgets/change_email_dialog.dart';
 import 'package:season_planner/core/widgets/change_password_dialog.dart';
 import 'package:season_planner/core/widgets/ics_subscription_dialog.dart';
 import 'package:season_planner/core/widgets/legal_links.dart';
@@ -471,6 +472,20 @@ class _AccountViewState extends State<AccountView> {
                         },
                       );
                     },
+                  ),
+                  Divider(height: 1, indent: 68, color: cs.outlineVariant),
+                  _AccountMenuRow(
+                    icon: Icons.alternate_email_rounded,
+                    iconColor: cs.onSurfaceVariant,
+                    iconBg: AppTheme.backgroundColor,
+                    title: 'E-Mail ändern',
+                    subtitle: user.mail.isNotEmpty
+                        ? user.mail
+                        : 'Login- & Kontakt-E-Mail verifiziert ändern',
+                    onTap: () => showChangeEmailDialog(
+                      context: context,
+                      currentEmail: user.mail,
+                    ),
                   ),
                   Divider(height: 1, indent: 68, color: cs.outlineVariant),
                   _AccountMenuRow(
