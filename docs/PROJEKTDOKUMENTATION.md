@@ -113,6 +113,7 @@ flowchart LR
 | `https://appwrite.tragegurt.com/v1` | Self-Hosted Appwrite API | Zentrales Backend (Projekt-ID: `tragegurt`) |
 | `https://planner.tragegurt.com` | Appwrite Site `season_planner` | Flutter Web SPA (Season Planner) |
 | `https://tragegurt.com` | Appwrite Site `tragegurt_web` | Produktwebsite + Rechtsseiten (`/impressum`, `/datenschutz`, `/agb`, `/konto-loeschen`) |
+| `https://admin.tragegurt.com` | Appwrite Site `tragegurt_admin` | Plattform Super-Admin Panel (Flugschulen, Abos, App-Versionen, Wartung, Support) |
 | `https://ics.tragegurt.com` | Appwrite Function `ics_feed` | Dynamische iCalendar-Feeds (`?type=user\|school&id=...&token=...`) |
 | `https://inventar.tragegurt.com` | Inventar-Manager Web | Schwester-App auf derselben Appwrite-Instanz (`core_db` + `inventory_db`) |
 
@@ -123,6 +124,7 @@ flowchart LR
 |---|---|---|---|---|---|
 | `season_planner` | Season Planner | `other` / `static` | `./` | `index.html` (SPA-Routing inkl. `/reset-password`) | Ja |
 | `tragegurt_web` | Tragegurt Website | `other` / `static` | `.` | *(keine)* | Ja |
+| `tragegurt_admin` | Tragegurt Super-Admin | `other` / `static` | `.` | `index.html` | Ja |
 
 ### 3.3 Appwrite Messaging Provider
 | Provider-ID | Name | Typ | Engine | Status | Zweck |
@@ -490,11 +492,12 @@ Alle 7 Storage Buckets laufen mit **`fileSecurity: true`**, **serverseitiger Ver
 
 ## 6. Appwrite Functions (Serverless Backend)
 
-Alle 4 Functions liegen versioniert unter `appwrite_functions/`, laufen auf **`node-22`** (`entrypoint: src/main.js`, `commands: npm install`) und verwenden ausschließlich **dynamische Appwrite-Ausführungsschlüssel (`req.headers['x-appwrite-key']`)** mit minimalen Scopes – es werden **keine statischen API-Keys** in Umgebungsvariablen gespeichert.
+Alle 5 Functions laufen auf **`node-22`** (`entrypoint: src/main.js`, `commands: npm install`) und verwenden ausschließlich **dynamische Appwrite-Ausführungsschlüssel (`req.headers['x-appwrite-key']`)** mit minimalen Scopes – es werden **keine statischen API-Keys** in Umgebungsvariablen gespeichert.
 
 | Function-ID | Auslösung (`execute` / Trigger) | Timeout | Scopes | Aufgaben |
 |---|---|---|---|---|
 | **`tragegurt_security`** | `users` + Cron `0 4 1 * *` (monatl. 1., 04:00) | 60 s | `users`, `teams`, `databases`, `tables`, `rows`, `files` (read/write), `messages.write`, `targets` (read/write) | Zentrale Sicherheits-, Rechte-, E-Mail-OTP- & DSGVO-Function (Details unten) |
+| **`tragegurt_superadmin`** | `users` (nur Label `superadmin`) + Trigger `flight_schools.rows.*.create` | 60 s | `users`, `teams`, `databases`, `tables`, `rows`, `files`, `targets` (read/write), `messages.write` | Plattform-Super-Admin-API (Abos, Module, `app_config`, Nutzer-Support) + E-Mail-Benachrichtigung bei neuer Flugschule |
 | **`push_notifier`** | 7 TablesDB-Event-Trigger (`execute: []`) | 30 s | `users.read`, `databases.read`, `tables.read`, `rows.read`, `messages.write` | Hintergrund-Push-Versand über Appwrite Messaging / FCM bei geschlossener App |
 | **`ics_feed`** | `any` (HTTP GET über `https://ics.tragegurt.com`) | 15 s | `tables.read`, `rows.read` | Token-geschützte iCalendar-Feeds (`timingSafeEqual`) für Nutzer & Flugschulen |
 | **`audit_pdf_merger`** | `users` | 60 s | `files.read` | Zusammenführen von Basis-PDF + Qualifikations-Nachweisen (PDF/PNG/JPG) via `pdf-lib` für ÖAeC-Audit-Mappen |
@@ -572,7 +575,8 @@ Alle 4 Functions liegen versioniert unter `appwrite_functions/`, laufen auf **`n
 Tragegurt/
 ├── season_planner/                    # Haupt-App (dieses Repository)
 ├── inventar_manager/                  # Eigenständiges Git-Repository (App für Material-/Inventarverwaltung)
-└── website/                           # Statische Produktwebsite (tragegurt.com, Appwrite Site `tragegurt_web`)
+├── website/                           # Statische Produktwebsite (tragegurt.com, Appwrite Site `tragegurt_web`)
+└── super_admin/                       # Eigenständiges Super-Admin-Panel (`admin.tragegurt.com` + Function `tragegurt_superadmin`)
 ```
 
 ### 9.2 Repository-Struktur (`season_planner/`)

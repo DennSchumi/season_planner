@@ -58,6 +58,8 @@
 	<string>Erlaubt das Aufnehmen von Profilbildern sowie Lizenz- und Qualifikationsnachweisen mit der Kamera.</string>
 	<key>NSContactsUsageDescription</key>
 	<string>Wird vom System-Kalenderdialog beim Exportieren von Terminen benötigt.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Wird vom System-Kalenderdialog beim Hinzufügen von Einsatzorten in deinen iOS-Kalender benötigt.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Erlaubt das Auswählen von Profilbildern sowie Lizenz- und Qualifikationsnachweisen aus deiner Fotomediathek.</string>
 	<key>UIBackgroundModes</key>

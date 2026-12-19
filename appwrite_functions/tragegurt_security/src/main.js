@@ -2197,9 +2197,15 @@ export default async ({ req, res, log, error }) => {
         let createdCount = 0;
         for (const schoolId of schoolIds) {
           if (existingSchoolIds.has(schoolId)) continue;
+          let schoolRow = null;
           try {
-            await getSchoolRow(tablesDB, schoolId);
+            schoolRow = await getSchoolRow(tablesDB, schoolId);
           } catch {
+            continue;
+          }
+          // Nur aktive Flugschulen mit freigeschaltetem Season Planner annehmen
+          const subStatus = String(schoolRow?.subscription_status || '').trim().toLowerCase();
+          if (subStatus !== 'active' || schoolRow?.seasonPlannerEnabled === false) {
             continue;
           }
           await tablesDB.createRow({

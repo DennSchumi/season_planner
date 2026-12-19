@@ -89,17 +89,28 @@ class DatabaseService {
       final res = await tablesDB.listRows(
         databaseId: cfg.mainDatabaseId,
         tableId: cfg.flightSchoolsCollectionId,
-        queries: [Query.limit(200)],
+        queries: [
+          Query.equal('subscription_status', 'active'),
+          Query.limit(200),
+        ],
       );
-      final list = res.rows.map((r) {
-        return PublicFlightSchoolSummary(
-          id: r.$id,
-          displayName: (r.data['display_name'] ?? 'Unbenannte Flugschule').toString(),
-          displayShortName: (r.data['display_short_name'] ?? '').toString(),
-          logoLink: (r.data['logo_link'] ?? '').toString(),
-        );
-      }).toList();
-      list.sort((a, b) => a.displayName.toLowerCase().compareTo(b.displayName.toLowerCase()));
+      final list = res.rows
+          .where((r) => r.data['seasonPlannerEnabled'] != false)
+          .map((r) {
+            return PublicFlightSchoolSummary(
+              id: r.$id,
+              displayName:
+                  (r.data['display_name'] ?? 'Unbenannte Flugschule').toString(),
+              displayShortName: (r.data['display_short_name'] ?? '').toString(),
+              logoLink: (r.data['logo_link'] ?? '').toString(),
+            );
+          })
+          .toList();
+      list.sort(
+        (a, b) => a.displayName.toLowerCase().compareTo(
+              b.displayName.toLowerCase(),
+            ),
+      );
       return list;
     } catch (e) {
       debugPrint('listAllFlightSchools error: $e');
