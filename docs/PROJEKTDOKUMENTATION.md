@@ -1,6 +1,6 @@
 # Tragegurt – Season Planner: Projektdokumentation
 
-> **Stand:** 19.12.2026 · **App-Version:** `1.0.8+9` · **Repository:** `https://github.com/DennSchumi/season_planner`  
+> **Stand:** 19.12.2026 · **App-Version:** `1.0.9+10` · **Repository:** `https://github.com/DennSchumi/season_planner`  
 > **Plattformen:** Flutter Web, Android (`com.tragegurt.seasonplanner`), iOS (`com.tragegurt.seasonplanner`)  
 > **Backend:** Self-Hosted Appwrite 2.x (`https://appwrite.tragegurt.com/v1`, Projekt-ID: `tragegurt`)
 
@@ -13,7 +13,7 @@
 3. [Server-, Domain- & Appwrite-Konfiguration](#3-server--domain---appwrite-konfiguration)
 4. [Datenbankstrukturen (Live-Schema)](#4-datenbankstrukturen-live-schema)
    - [4.1 ER-Übersicht](#41-er-übersicht)
-   - [4.2 Datenbank `core_db` (8 Tabellen)](#42-datenbank-core_db-tragegurt-core--8-tabellen)
+   - [4.2 Datenbank `core_db` (9 Tabellen)](#42-datenbank-core_db-tragegurt-core--9-tabellen)
    - [4.3 Datenbank `season_planner_db` (11 Tabellen)](#43-datenbank-season_planner_db-season-planner--11-tabellen)
    - [4.4 Datenbank `inventory_db` (3 Tabellen, geteilt)](#44-datenbank-inventory_db-inventar-manager--3-tabellen-geteilt)
 5. [Storage Buckets & Dateiverwaltung](#5-storage-buckets--dateiverwaltung)
@@ -170,7 +170,7 @@ erDiagram
 
 ---
 
-### 4.2 Datenbank `core_db` (*Tragegurt Core* – 8 Tabellen)
+### 4.2 Datenbank `core_db` (*Tragegurt Core* – 9 Tabellen)
 
 Wird gemeinsam von **Season Planner** und **Inventar-Manager** genutzt.
 
@@ -295,6 +295,17 @@ Wird gemeinsam von **Season Planner** und **Inventar-Manager** genutzt.
 | `created_at` | `datetime` | **Ja** | Erstellungszeitpunkt (60s-Cooldown) |
 
 - **Indizes:** `idx_user_id` (`user_id`), `idx_expires_at` (`expires_at`)
+
+#### 9. `app_config` (Row-Security: `true`, Table-Perms: `[]`, Zeile `season_planner`: `read("any")`)
+| Spalte | Typ | Pflicht | Details / Default |
+|---|---|---|---|
+| `android_min_build` / `android_latest_build` | `integer` | Nein | Pflicht- bzw. empfohlene Android-Build-Nummer (`+BUILD` aus `pubspec.yaml`, Default `1`) |
+| `android_store_url` | `varchar(512)` | Nein | Play-Store-Fallback-URL (`https://play.google.com/store/apps/details?id=com.tragegurt.seasonplanner`) |
+| `ios_min_build` / `ios_latest_build` | `integer` | Nein | Pflicht- bzw. empfohlene iOS-Build-Nummer (Default `1`) |
+| `ios_store_url` | `varchar(512)` | Nein | App-Store-URL (`https://apps.apple.com/app/id<APPLE_ID>`) |
+| `web_min_build` / `web_latest_build` | `integer` | Nein | Pflicht- bzw. empfohlene Web-Build-Nummer (Default `1`) |
+| `update_message` | `varchar(500)` | Nein | Optionaler Hinweistext im Update-Dialog |
+| `maintenance_mode` / `maintenance_message` | `boolean` / `varchar(500)` | Nein | Globaler Wartungsmodus-Schalter inkl. Hinweistext |
 
 ---
 
@@ -617,7 +628,7 @@ season_planner/
 ## 10. Build-, CI/CD- & Release-Prozess
 
 ### 10.1 Versionierung & Git-Workflow
-- **Version:** In `pubspec.yaml` als `MAJOR.MINOR.PATCH+BUILD` (aktuell `1.0.8+9`). Jedes Play-Store-/TestFlight-Upload erfordert einen strikt höheren `+BUILD`-Code.
+- **Version:** In `pubspec.yaml` als `MAJOR.MINOR.PATCH+BUILD` (aktuell `1.0.9+10`). Jedes Play-Store-/TestFlight-Upload erfordert einen strikt höheren `+BUILD`-Code.
 - **Branches:** Entwicklung auf `inventorymanager`; `main` wird per Fast-Forward synchronisiert.
 - **Wichtige lokale Windows/Google-Drive-Regel:** Da das lokale Repository auf `G:\Meine Ablage\...` liegt, niemals `git checkout main` ausführen (Dateisperrkonflikte durch Google Drive). Stattdessen immer ohne Working-Tree-Wechsel synchronisieren:
   ```powershell
@@ -655,6 +666,12 @@ Das Archiv `season_planner_web.tar.gz` wird anschließend über die Appwrite Sit
 
 ### 10.5 Deployment von Appwrite Functions
 Änderungen unter `appwrite_functions/<name>/` werden als `tar.gz` (mit `src/main.js` & `package.json` im Archiv-Root, ohne `node_modules`) über die Appwrite Functions API (oder Appwrite CLI `appwrite push functions`) als neues Deployment hochgeladen und aktiviert.
+
+### 10.6 Zentrale Update-Steuerung & Wartungsmodus (`core_db.app_config`)
+Die App prüft beim Start sowie beim Zurückkehren aus dem Hintergrund (max. alle 15 Min.) die Zeile `core_db.app_config/season_planner` (`AppUpdateService` & `AppUpdateGate`):
+- **Optionaler Hinweis:** `latest_build` auf die neue `+BUILD`-Nummer setzen → Nutzer mit älterem Build erhalten einmalig einen schließbaren Hinweisdialog.
+- **Pflicht-Update (Sperrbildschirm):** `min_build` auf die neue `+BUILD`-Nummer setzen (**erst nachdem der jeweilige Store das Update freigegeben hat!**) → ältere Builds werden blockiert, Android startet Google Play In-App-Update (mit Store-Link-Fallback), iOS öffnet `ios_store_url`, Web lädt per Hard-Reload neu.
+- **Wartungsmodus:** `maintenance_mode = true` sperrt die App plattformübergreifend mit `maintenance_message` (Offline-Fail-Safe: ohne Internet keine Fehlsperre).
 
 ---
 

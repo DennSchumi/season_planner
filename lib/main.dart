@@ -6,6 +6,7 @@ import 'package:season_planner/core/services/auth_service.dart';
 import 'package:season_planner/core/services/notification_service.dart';
 import 'package:season_planner/core/services/web_url_helper.dart';
 import 'package:season_planner/core/theme.dart';
+import 'package:season_planner/core/widgets/app_update_gate.dart';
 import 'package:season_planner/core/widgets/ux_components.dart';
 import 'package:season_planner/fsAdmin/flight_school_provider.dart';
 import 'package:season_planner/fsAdmin/services/flight_school_service.dart';
@@ -41,6 +42,7 @@ class MyApp extends StatefulWidget {
 }
 
 class _MyAppState extends State<MyApp> {
+  final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
   late final Future<bool> _sessionCheckFuture;
   PasswordRecoveryParams? _recoveryParams;
 
@@ -58,6 +60,7 @@ class _MyAppState extends State<MyApp> {
     final recovery = _recoveryParams;
 
     return MaterialApp(
+      navigatorKey: _navigatorKey,
       routes: AppRouter().getRoutes(),
       onGenerateRoute: (settings) {
         final name = settings.name ?? '';
@@ -93,8 +96,12 @@ class _MyAppState extends State<MyApp> {
         final isDesktopLight =
             context.isDesktop &&
             Theme.of(context).brightness == Brightness.light;
-        if (!isDesktopLight) return child;
-        return Theme(data: AppTheme.desktopLightTheme, child: child);
+        final gated = AppUpdateGate(
+          navigatorKey: _navigatorKey,
+          child: child,
+        );
+        if (!isDesktopLight) return gated;
+        return Theme(data: AppTheme.desktopLightTheme, child: gated);
       },
       home: recovery != null
           ? ResetPasswordView(userId: recovery.userId, secret: recovery.secret)

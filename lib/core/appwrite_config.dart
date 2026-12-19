@@ -47,6 +47,8 @@ class AppwriteConfig {
   String qualificationsTableId = "qualifications";
   String qualificationDocumentsTableId = "qualification_documents";
   String qualificationApprovalsTableId = "qualification_approvals";
+  String appConfigTableId = "app_config";
+  String appConfigRowId = "season_planner";
 
   // Season Planner DB (season_planner_db)
   String seasonPlannerDatabaseId = "season_planner_db";

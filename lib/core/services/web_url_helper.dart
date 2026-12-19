@@ -47,3 +47,7 @@ PasswordRecoveryParams? extractPasswordRecoveryParams([Uri? uri]) {
 void clearBrowserUrlToRoot() {
   clearBrowserUrlToRootImpl();
 }
+
+/// Aktualisiert im Web ggf. den Service Worker und lädt die Seite neu,
+/// damit sofort der neueste Web-Build geladen wird.
+Future<void> reloadWebApp() => reloadWebAppImpl();

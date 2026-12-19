@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:season_planner/core/data/enums/event_status_enum.dart';
 import 'package:season_planner/core/data/models/planning_period_model.dart';
 import 'package:season_planner/core/data/models/role_document_model.dart';
+import 'package:season_planner/core/services/app_update_service.dart';
 import 'package:season_planner/core/services/role_document_service.dart';
 
 void main() {
@@ -160,6 +161,86 @@ Siehe auch [Notfallplan](doc://doc_emergency) vor Beginn.
         const [target, refDoc, unrelated],
       );
       expect(refs.map((d) => d.id).toList(), ['doc_b']);
+    });
+  });
+
+  group('AppUpdateService.evaluate', () {
+    const baseCfg = AppConfigModel(
+      androidMinBuild: 10,
+      androidLatestBuild: 12,
+      androidStoreUrl:
+          'https://play.google.com/store/apps/details?id=com.tragegurt.seasonplanner',
+      iosMinBuild: 9,
+      iosLatestBuild: 11,
+      iosStoreUrl: 'https://apps.apple.com/app/id123456789',
+      webMinBuild: 12,
+      webLatestBuild: 12,
+      updateMessage: 'Neue Version verfügbar.',
+    );
+
+    test('maintenance mode takes precedence over version checks', () {
+      const maintCfg = AppConfigModel(
+        androidMinBuild: 1,
+        androidLatestBuild: 1,
+        maintenanceMode: true,
+        maintenanceMessage: 'Server-Wartung bis 14:00 Uhr.',
+      );
+      final res = AppUpdateService.evaluate(
+        config: maintCfg,
+        platform: AppPlatformKind.android,
+        currentBuild: 99,
+        currentVersion: '9.9.9',
+      );
+      expect(res.status, AppUpdateStatus.maintenance);
+      expect(res.isBlocking, isTrue);
+      expect(res.message, 'Server-Wartung bis 14:00 Uhr.');
+    });
+
+    test('distinguishes forceUpdate, optionalUpdate, and upToDate per platform', () {
+      final forceAndroid = AppUpdateService.evaluate(
+        config: baseCfg,
+        platform: AppPlatformKind.android,
+        currentBuild: 9,
+        currentVersion: '1.0.8',
+      );
+      expect(forceAndroid.status, AppUpdateStatus.forceUpdate);
+      expect(forceAndroid.isBlocking, isTrue);
+
+      final optAndroid = AppUpdateService.evaluate(
+        config: baseCfg,
+        platform: AppPlatformKind.android,
+        currentBuild: 10,
+        currentVersion: '1.0.9',
+      );
+      expect(optAndroid.status, AppUpdateStatus.optionalUpdate);
+      expect(optAndroid.isBlocking, isFalse);
+
+      final okAndroid = AppUpdateService.evaluate(
+        config: baseCfg,
+        platform: AppPlatformKind.android,
+        currentBuild: 12,
+        currentVersion: '1.0.11',
+      );
+      expect(okAndroid.status, AppUpdateStatus.upToDate);
+
+      // iOS is evaluated independently from Android
+      final optIos = AppUpdateService.evaluate(
+        config: baseCfg,
+        platform: AppPlatformKind.ios,
+        currentBuild: 9,
+        currentVersion: '1.0.8',
+      );
+      expect(optIos.status, AppUpdateStatus.optionalUpdate);
+      expect(optIos.storeUrl, 'https://apps.apple.com/app/id123456789');
+
+      // Web forces reload when min == latest == 12
+      final forceWeb = AppUpdateService.evaluate(
+        config: baseCfg,
+        platform: AppPlatformKind.web,
+        currentBuild: 11,
+        currentVersion: '1.0.10',
+      );
+      expect(forceWeb.status, AppUpdateStatus.forceUpdate);
     });
   });
 }
